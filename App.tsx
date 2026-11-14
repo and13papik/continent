@@ -21,7 +21,7 @@ const OwnerTable = lazy(() => import('./pages/OwnerTable'));
 const AdminTable = lazy(() => import('./pages/AdminTable'));
 const TotalTable = lazy(() => import('./pages/TotalTable'));
 const Settings = lazy(() => import('./pages/Settings'));
-const Metrics = lazy(() => import('./pages/Metrics'));
+// Metrics is temporarily paused; do not mount its polling components.
 const AdvanceRequest = lazy(() => import('./pages/AdvanceRequest'));
 
 export default function App() {
@@ -47,7 +47,6 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
         <SyncRecovery state={state} notices={recoveries} owner={user.role === 'owner'} resolve={resolveRecovery} />
         <div className="ct-nav-group"><p>Рабочее пространство</p>
           <MenuLink to="/" icon={<LayoutDashboard />} label="Dashboard" close={() => setMenuOpen(false)} />
-          <MenuLink to="/metrics" icon={<ChartNoAxesCombined />} label="Метрика" close={() => setMenuOpen(false)} />
           <MenuLink to="/operations" icon={<ArrowLeftRight />} label="Операции" close={() => setMenuOpen(false)} />
           <MenuLink to="/operator-payroll" icon={<Banknote />} label="ЗП операторов" close={() => setMenuOpen(false)} />
           {userRole === 'owner' && <MenuLink to="/models" icon={<UserRound />} label="Модели" close={() => setMenuOpen(false)} />}
@@ -69,7 +68,7 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
         <Routes>
               <Route path="/" element={<Dashboard state={state} updateState={updateState} headerControls={headerControls} />} />
               <Route path="/operator-payroll" element={<OperatorPayroll state={state} updateState={updateState} />} />
-              <Route path="/metrics" element={<Metrics state={state} updateState={updateState} userRole={userRole} />} />
+              <Route path="/metrics" element={<section className="ct-card"><h1>Метрика временно отключена</h1><p>Сбор данных OnlyMonster приостановлен.</p></section>} />
               <Route path="/add-income" element={<AddIncome state={state} updateState={updateState} />} />
               <Route path="/advance-request" element={<AdvanceRequest state={state} updateState={updateState} />} />
               <Route path="/operations" element={<Operations state={state} updateState={updateState} />} />
