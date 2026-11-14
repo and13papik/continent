@@ -2,6 +2,22 @@
   "buildCommand": "npm run build:vercel",
   "rewrites": [
     {
+      "source": "/api/onlymonster/analytics",
+      "destination": "/metrics-paused.json"
+    },
+    {
+      "source": "/api/onlymonster/proxy",
+      "destination": "/metrics-paused.json"
+    },
+    {
+      "source": "/api/onlymonster/shift-analysis",
+      "destination": "/metrics-paused.json"
+    },
+    {
+      "source": "/api/integrations/onlymonster/:path*",
+      "destination": "/metrics-paused.json"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
