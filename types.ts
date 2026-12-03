@@ -12,6 +12,7 @@ export interface AccountingPeriod {
   modelRates?: { of: number; pp: number; cr: number };
   modelDefaultGoals?: Record<string, { night: number; morning: number; day: number; evening: number }>;
   modelMonthlyPlans?: Record<string, number>;
+  setup?: { version: 1; plansConfirmedAt?: string; rosterReviewedAt?: string };
   admins?: Admin[];
   createdAt?: string;
   updatedAt?: string;

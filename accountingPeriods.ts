@@ -28,6 +28,7 @@ export function startNextPeriod(state: AppState, sourceId: string, closeSource =
   const next: AccountingPeriod = { id: nextId, label: `${months[start.getUTCMonth()]} ${start.getUTCFullYear()}`, startAt: start.toISOString(), endAt: null, status: 'open',
     operators: source.operators || state.operators, models: source.models || state.models,
     modelRates: source.modelRates || state.modelRates, modelDefaultGoals: source.modelDefaultGoals || state.modelDefaultGoals,
+    modelMonthlyPlans: {}, setup: { version: 1 },
     admins: source.admins || state.admins, createdAt: now, updatedAt: now };
   const copyRows = <T extends { id: string; periodId: string }>(rows: T[] = []) => rows.filter(row => row.periodId === sourceId)
     .map(row => ({ ...row, id: `${nextId}:${row.id}`, periodId: nextId }));

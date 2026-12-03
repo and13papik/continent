@@ -7,6 +7,7 @@ import AccountMenu from './components/AccountMenu';
 import PeriodSelector from './components/PeriodSelector';
 import SyncRecovery from './components/SyncRecovery';
 import SyncStatus from './components/SyncStatus';
+import MonthSetupGuide from './components/MonthSetupGuide';
 import { useTheme, Theme } from './useTheme';
 import './refined.css';
 import './legacy-theme.css';
@@ -63,6 +64,7 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
     </nav>
     <main className="ct-main">{location.pathname !== '/' && <div className="ct-toolbar"><p className="ct-breadcrumb">Рабочее пространство <span>/</span> <strong>{sectionTitle[location.pathname] || 'Обзор'}</strong></p>{headerControls}</div>}
       {mutationError && <p role="alert" className="ct-notice">{mutationError}</p>}
+      <MonthSetupGuide state={state} updateState={updateState} />
       <div className={refinedPage ? 'ct-content' : 'ct-content ct-legacy'}>
         <Suspense fallback={<p role="status" className="ct-loading">Загрузка раздела…</p>}>
         <Routes>
