@@ -91,6 +91,22 @@ describe('model metrics', () => {
     expect(JSON.stringify(result)).not.toContain('free-first');
   });
 
+  it('distinguishes a missing campaign scope from an account access error without leaking provider details', async () => {
+    mock.token.mockResolvedValue('campaign-access-test-key');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === '/api/v0/accounts') return Response.json({accounts: [{id: 5, platform_account_id: '927', platform: 'onlyfans'}]});
+      return Response.json(path.includes('priority') ? {message: 'Untrusted details'} : {code: 'API_KEY_PERMISSION_DENIED', message: 'Untrusted details'}, {status:403});
+    }));
+    const res = response();
+    await handler({method: 'GET', query:{resource:'model-campaigns', days:'7', account:'5'}}, res);
+    expect(res.status).toHaveBeenLastCalledWith(200);
+    const payload = res.json.mock.lastCall?.[0];
+    expect(payload.mass).toMatchObject({partial:true, rows:[],error:expect.stringContaining('mass_messages.view')});
+    expect(payload.first).toMatchObject({partial:true, rows:[],error:expect.stringContaining('и доступ ключа')});
+    expect(JSON.stringify(payload)).not.toContain('Untrusted details');
+  });
+
   it('loads account totals with net and subscription settings, and reads only token-visible account transactions', async () => {
     const fetches = vi.fn(async (url: string) => {
       const request = new URL(url);

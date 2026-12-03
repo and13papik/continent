@@ -30,6 +30,13 @@ async function onlyMonster(path: string, token: string, deadline: number) {
     headers: {'x-om-auth-token': token}, signal: AbortSignal.timeout(time), redirect: 'error',
   });
   if (!response.ok) {
+    const campaignScope = path.includes('/priority-mass-message-campaigns?') ? 'priority_mass_messages.view'
+      : path.includes('/mass-messages?') ? 'mass_messages.view' : '';
+    if (response.status === 403 && campaignScope) {
+      const body = await response.json().catch(() => null);
+      if (body?.code === 'API_KEY_PERMISSION_DENIED') throw Error(`Для этого отчёта выдай ключу OnlyMonster право ${campaignScope}.`);
+      throw Error(`OnlyMonster отклонил запрос (403). Проверь право ${campaignScope} и доступ ключа к этому аккаунту.`);
+    }
     await response.body?.cancel();
     if (response.status === 401 || response.status === 403) throw Error('API-ключ OnlyMonster не имеет доступа к этому отчёту.');
     if (response.status === 429) throw Error('OnlyMonster ограничил частоту запросов. Повторите позже.');
