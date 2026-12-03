@@ -22,7 +22,7 @@ export function rosterSvg(state: AppState, periodId: string) {
     row.cells.forEach((cell,i)=>{
       const gap=!cell.operator || cell.operator==='ДЫРКА';
       svg+=text(284+i*277,y+27,gap?'Нужен оператор':cell.operator.slice(0,25),16,gap?'#be3152':'#273343');
-      const detail=[cell.trainee?`Стажёр · ${cell.days}/7`:'',labels[cell.status] || ''].filter(Boolean).join(' · ');
+      const detail=[cell.trainee?(cell.internshipConfirmed?`Стажёр · ${cell.days}/7`:'Проверить стажировку'):'',labels[cell.status] || ''].filter(Boolean).join(' · ');
       svg+=text(284+i*277,y+49,detail,12,cell.status==='replace'?'#be3152':'#7963cc');
     });
   });
