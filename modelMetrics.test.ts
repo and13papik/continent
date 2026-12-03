@@ -49,6 +49,25 @@ describe('model metrics', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it('counts recalled paid campaigns when delivery is documented and explains missing price rows', async () => {
+    const sent = {sent_messages_count:80, viewed_messages_count:10, purchased_messages_count:3, purchased_amount_gross:45};
+    const noSales = {...sent,purchased_messages_count:0,purchased_amount_gross:0};
+    const row = (id: string, price_gross: number | null, stats: Partial<typeof sent>, status = 'done') =>
+      ({id,status,created_at:'2026-11-29T04:30:00Z',message:{price_gross},stats});
+    const request = async () => ({has_more:false,items:[
+      row('recalled',15,sent,'unsent'),
+      row('recalled-before-delivery',22,{...noSales,sent_messages_count:0},'unsent'),
+      row('free',0,noSales),
+      row('unknown',null,sent),
+      row('contradictory',0,sent),
+      row('missingStats',18,{}),
+    ]});
+    const page = await loadMassCampaignPage('5',current,current.end,request);
+    expect(page.partial).toBe(false);
+    expect(page.entries).toMatchObject([{price:15,counts:{sent:80,purchased:3,gross:45},recalled:true}]);
+    expect(page.excluded?.map(item => item.reason)).toEqual(['delivery','free','price','price','statistics']);
+  });
+
   it('uses completed Kyiv days with no overlap, including a purchase exactly at midnight', () => {
     expect(current).toEqual({startDate: '2026-11-26', endDate: '2026-12-02', start: '2026-11-25T22:00:00.000Z', end: '2026-12-02T22:00:00.000Z'});
     expect(previous.end).toBe(current.start);

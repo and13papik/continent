@@ -49,9 +49,10 @@ export type CampaignPrice = {price: number; current: CampaignCounts | null; prev
 export type CampaignSource = {rows: CampaignPrice[]; partial: boolean; error?: string};
 export type ModelCampaignReport = {success: true; current: ModelPeriod; previous: ModelPeriod; generatedAt: string; mass: CampaignSource; first: CampaignSource};
 export type CampaignPeriod = 'current' | 'previous';
-export type MassCampaignEntry = {key: string; price: number; counts: CampaignCounts};
+export type MassCampaignEntry = {key: string; price: number; counts: CampaignCounts; recalled?: boolean};
+export type MassCampaignExclusion = {key: string; reason: 'free' | 'price' | 'delivery' | 'statistics'};
 export type MassCampaignPage = {
-  success: true; period: ModelPeriod; entries: MassCampaignEntry[];
+  success: true; period: ModelPeriod; entries: MassCampaignEntry[]; excluded?: MassCampaignExclusion[];
   next: string | null; scanned: number; partial: boolean; error?: string; retryable?: boolean;
 };
 
