@@ -48,6 +48,25 @@ export type CampaignCounts = {campaigns: number; sent: number; opened: number | 
 export type CampaignPrice = {price: number; current: CampaignCounts | null; previous: CampaignCounts | null};
 export type CampaignSource = {rows: CampaignPrice[]; partial: boolean; error?: string};
 export type ModelCampaignReport = {success: true; current: ModelPeriod; previous: ModelPeriod; generatedAt: string; mass: CampaignSource; first: CampaignSource};
+export type CampaignPeriod = 'current' | 'previous';
+export type MassCampaignEntry = {key: string; price: number; counts: CampaignCounts};
+export type MassCampaignPage = {
+  success: true; period: ModelPeriod; entries: MassCampaignEntry[];
+  next: string | null; scanned: number; partial: boolean; error?: string; retryable?: boolean;
+};
+
+export function mergeCampaignCounts(base: CampaignCounts | null, added: CampaignCounts): CampaignCounts {
+  if (!base) return added;
+  return {
+    campaigns: base.campaigns + added.campaigns, sent: base.sent + added.sent,
+    opened: base.opened !== null && added.opened !== null ? base.opened + added.opened : null,
+    purchased: base.purchased + added.purchased, gross: Math.round((base.gross + added.gross) * 100) / 100,
+  };
+}
+
+export function sortCampaignPrices(rows: CampaignPrice[]) {
+  return rows.sort((a, b) => (b.current?.sent ?? 0) - (a.current?.sent ?? 0) || a.price - b.price);
+}
 
 export function offsetModelMonth(month: string, count: number) {
   const date = new Date(`${month}-01T12:00:00Z`);

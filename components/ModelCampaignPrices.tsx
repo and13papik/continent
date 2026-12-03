@@ -1,23 +1,57 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { omMoney } from './OnlyMonsterOperators';
-import type { CampaignCounts, CampaignPrice, ModelCampaignReport, ModelPortfolio } from '../modelMetrics';
+import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignPeriod, type CampaignPrice, type CampaignSource, type MassCampaignEntry, type MassCampaignPage, type ModelCampaignReport, type ModelPortfolio } from '../modelMetrics';
 
 const count = (value?: number | null) => value == null ? '—' : value.toLocaleString('ru-RU');
 const rate = (value: number | null) => value === null ? '—' : `${value.toLocaleString('ru-RU', {maximumFractionDigits: 1})}%`;
 const ratio = (item: CampaignCounts | null, kind: 'opened' | 'purchased') => item?.sent && item[kind] != null ? item[kind] / item.sent * 100 : null;
 
-export default function ModelCampaignPrices({query, period, load, errorLabel}: {
+const periods = ['current','previous'] as const;
+const pageDate = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Kyiv', day:'numeric', month:'long'});
+type History = {
+  entries: Map<string, MassCampaignEntry>;
+  cursor?: string | null;
+  partial: boolean;
+  error?: string;
+};
+
+function emptyHistory(): History {
+  return {entries:new Map(),partial:false};
+}
+
+function summarizeHistory(history: Record<CampaignPeriod,History>): CampaignSource {
+  const grouped = new Map<number, CampaignPrice>();
+  for (const range of periods) {
+    for (const {price,counts} of history[range].entries.values()) {
+      const row = grouped.get(price) ?? {price,current:null,previous:null};
+      row[range] = mergeCampaignCounts(row[range],counts);
+      grouped.set(price,row);
+    }
+  }
+  const windows = periods.map(range => history[range]);
+  return {
+    rows:sortCampaignPrices([...grouped.values()]),
+    partial:windows.some(window => window.cursor !== null || window.partial),
+    error:[...new Set(windows.flatMap(window => window.error ? [window.error] : []))].join(' ') || undefined,
+  };
+}
+
+export default function ModelCampaignPrices({query, period, load, loadMass, errorLabel}: {
   query: string; period: ModelPortfolio; load: (query: URLSearchParams, signal: AbortSignal) => Promise<ModelCampaignReport>;
+  loadMass: (query: URLSearchParams, signal: AbortSignal) => Promise<MassCampaignPage>;
   errorLabel: (error: unknown) => string;
 }) {
-  const [report, setReport] = useState<ModelCampaignReport | null>(null);
+  const [mass, setMass] = useState<CampaignSource | null>(null);
+  const [first, setFirst] = useState<CampaignSource | null>(null);
   const [kind, setKind] = useState<'mass' | 'first'>('mass');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const history = useRef({current:emptyHistory(),previous:emptyHistory()});
+  const [progress,setProgress] = useState({current:'',previous:''});
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
-  const source = report?.[kind];
+  const source = kind === 'mass' ? mass : first;
+  const resumable = mass !== null && periods.some(range => history.current[range].cursor !== null);
   const measure = kind === 'mass' ? 'opened' : 'purchased';
   const eligible = (source?.rows ?? []).flatMap(row => {
     const observed = ratio(row.current, measure);
@@ -25,18 +59,77 @@ export default function ModelCampaignPrices({query, period, load, errorLabel}: {
   }).sort((a, b) => b.observed - a.observed);
   const highest = eligible[0], lowest = eligible.at(-1);
   const showRanking = !source?.partial && highest && lowest && highest.observed > lowest.observed;
-  const canConfigureKey = /(?:mass_messages\.view|Ключ OnlyMonster|API-ключ OnlyMonster)/i.test(source?.error || error);
+  const canConfigureKey = /(?:mass_messages\.view|Ключ OnlyMonster|API-ключ OnlyMonster)/i.test(source?.error || '');
+
+  function showHistory() {
+    setMass(summarizeHistory(history.current));
+    const status = (range: CampaignPeriod) => {
+      const window = history.current[range];
+      if (window.cursor) return `до ${pageDate.format(new Date(window.cursor))}`;
+      if (window.cursor === null) return window.error ? 'неполные данные' : 'проверен';
+      return 'загрузка';
+    };
+    setProgress({current:status('current'),previous:status('previous')});
+  }
+
+  async function fetchHistory(range: CampaignPeriod, signal: AbortSignal) {
+    const window = history.current[range];
+    if (window.cursor === null) return;
+    window.error = undefined;
+    try {
+      for (let pages = 0; pages < 64; pages++) {
+        const params = new URLSearchParams(query);
+        params.set('campaignView',`${range}-mass`);
+        if (window.cursor) params.set('cursor',window.cursor);
+        const result = await loadMass(params,signal);
+        if (signal.aborted) return;
+        if (result.period.startDate !== period[range].startDate || result.period.endDate !== period[range].endDate) {
+          window.cursor = null;
+          window.partial = true;
+          window.error = 'Отчётный период обновился. Загрузите сводку ещё раз.';
+          break;
+        }
+        for (const row of result.entries) if (!window.entries.has(row.key)) window.entries.set(row.key,row);
+        window.cursor = result.next;
+        window.error = result.error;
+        if (result.retryable) break;
+        window.partial ||= result.partial;
+        showHistory();
+        if (!window.cursor) return;
+      }
+    } catch (reason) {
+      if (!signal.aborted) window.error = errorLabel(reason);
+    }
+    if (!signal.aborted) showHistory();
+  }
 
   async function fetchCampaigns() {
+    if (active.current) return;
     const request = new AbortController(); active.current = request;
-    setBusy(true);setError('');
+    if (!resumable) {
+      history.current = {current:emptyHistory(),previous:emptyHistory()};
+      setFirst(null);
+    }
+    const shouldLoadFirst = !resumable || !first;
+    setBusy(true);
+    showHistory();
+    const fetchFirst = async () => {
+      try {
+        const params = new URLSearchParams(query);
+        params.set('campaignView','first');
+        const result = await load(params, request.signal);
+        if (result.current.endDate !== period.current.endDate || result.previous.endDate !== period.previous.endDate) throw Error('Отчётный период обновился. Загрузите сводку ещё раз.');
+        if (!request.signal.aborted) setFirst(result.first);
+      } catch (reason) {
+        if (!request.signal.aborted) setFirst({rows:[],partial:true,error:errorLabel(reason)});
+      }
+    };
     try {
-      const result = await load(new URLSearchParams(query), request.signal);
-      if (result.current.endDate !== period.current.endDate || result.previous.endDate !== period.previous.endDate) throw Error('Отчётный период обновился. Загрузите сводку ещё раз.');
-      if (!request.signal.aborted) setReport(result);
-    } catch (reason) {
-      if (!request.signal.aborted) setError(errorLabel(reason));
-    } finally { if (!request.signal.aborted) setBusy(false); }
+      await Promise.all([...periods.map(range => fetchHistory(range,request.signal)), ...(shouldLoadFirst ? [fetchFirst()] : [])]);
+    } finally {
+      active.current = null;
+      if (!request.signal.aborted) setBusy(false);
+    }
   }
 
   function renderCampaign(row: CampaignPrice) {
@@ -49,14 +142,17 @@ export default function ModelCampaignPrices({query, period, load, errorLabel}: {
   }
 
   return <section className="ct-mm-panel" aria-label="Эффективность рассылок по ценам" aria-busy={busy}>
-    <header className="ct-mm-heading"><div><h3>Эффективность рассылок по ценам</h3><p>Кампании, созданные за период · счётчики на момент загрузки</p></div><button className="ct-button" disabled={busy} onClick={() => void fetchCampaigns()}>{busy ? 'Загрузка…' : report ? 'Обновить рассылки' : 'Загрузить рассылки'}</button></header>
-    {error && <p className="ct-mm-notice" role="alert">{error}</p>}
-    {source && <>
+    <header className="ct-mm-heading"><div><h3>Эффективность рассылок по ценам</h3><p>Кампании, созданные за период · счётчики на момент загрузки</p></div><button className="ct-button" disabled={busy} onClick={() => void fetchCampaigns()}>{busy ? 'Загрузка…' : resumable ? 'Продолжить загрузку' : mass ? 'Обновить рассылки' : 'Загрузить рассылки'}</button></header>
+    {mass && <>
       <div className="ct-mm-price-view"><div className="ct-mm-period"><button aria-pressed={kind === 'mass'} onClick={() => setKind('mass')}>Обычные рассылки</button><button aria-pressed={kind === 'first'} onClick={() => setKind('first')}>Первое сообщение</button></div></div>
-      {source.partial && <p className="ct-mm-notice" role="status">{source.error || 'OnlyMonster вернул неполные данные о рассылках. Показаны доступные записи.'}</p>}
+      {kind === 'mass' && busy && <p className="ct-mm-note" role="status">Основной период · {progress.current}. Период сравнения · {progress.previous}.</p>}
+      {kind === 'first' && busy && !first && <p className="ct-mm-note" role="status">Загружаем статистику первого сообщения…</p>}
+    </>}
+    {source && <>
+      {source.partial && (!busy || kind === 'first') && <p className="ct-mm-notice" role="status">{source.error || 'История загружена частично. Показаны доступные записи.'}</p>}
       {showRanking && <div className="ct-mm-price-summary"><div><span>{kind === 'mass' ? 'Чаще открывали' : 'Чаще покупали'}</span><strong>{omMoney(highest.price)} · {rate(highest.observed)}</strong></div><div><span>{kind === 'mass' ? 'Реже открывали' : 'Реже покупали'}</span><strong>{omMoney(lowest.price)} · {rate(lowest.observed)}</strong></div></div>}
       {source.rows.length > 0 ? <div className="ct-mm-scroll ct-mm-campaign-scroll"><table className="ct-mm-table ct-mm-price-table"><thead><tr><th>Цена</th><th>Кампании</th><th>Отправлено</th>{kind === 'mass' && <th>Открыто</th>}<th>Куплено</th><th>GROSS / 100 отправок</th><th>{kind === 'mass' ? 'Открытия ранее' : 'Покупки ранее'}</th></tr></thead><tbody>{source.rows.map(renderCampaign)}</tbody></table></div>
-        : !source.error && <p className="ct-mm-note">За эти периоды нет подходящих завершённых платных рассылок.</p>}
+        : !source.partial && <p className="ct-mm-note">За эти периоды нет подходящих завершённых платных рассылок.</p>}
       {source.rows.length > 0 && <p className="ct-mm-note">{kind === 'first' ? 'Учитываем первый шаг приоритетной рассылки, если он платный. OnlyMonster отдаёт для него отправки и покупки.' : 'Открытия и покупки считаются от числа отправок обычной рассылки.'} Для выделения лучших и худших цен нужно хотя бы 100 отправок в двух кампаниях на каждую цену.</p>}
     </>}
     {canConfigureKey && <Link className="ct-button" to="/settings">Настроить ключ OnlyMonster</Link>}

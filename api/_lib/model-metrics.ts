@@ -4,7 +4,7 @@ import { readOmCampaignKey } from './om-campaign-key.js';
 import { getKyivDateStr, kyivWallTimeToUTC } from './shifts.js';
 import { offsetShiftDate } from '../../operatorHistory.js';
 import { modelFields, offsetModelMonth, priceBands, type DailyModelSales, type ModelAccount, type ModelAudienceSales, type ModelCampaignReport, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelValues } from '../../modelMetrics.js';
-import { loadModelCampaigns } from './model-campaigns.js';
+import { loadMassCampaignPage, loadModelCampaigns } from './model-campaigns.js';
 
 type Account = ModelAccount & {platformId: string};
 type Transaction = {id: string; amount: number | null; type: string; status: string; timestamp: string; fanId?: string};
@@ -263,25 +263,40 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
     : query.days === '7' || query.days === '30' ? modelWindows(today, Number(query.days) as 7 | 30) : null;
   if (!windows) return {status: 400, payload: {success: false, error: 'Выберите 7 или 30 дней либо два завершённых месяца, сначала более поздний.'}};
   const {current, previous} = windows;
+  const campaignView = resource === 'model-campaigns' ? query.campaignView : undefined;
+  const window = campaignView === 'current-mass' ? current : campaignView === 'previous-mass' ? previous : null;
+  let cursor = window?.end;
+  if (window && query.cursor !== undefined) {
+    const raw = query.cursor;
+    if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(raw)
+      || !Number.isFinite(Date.parse(raw)) || raw < window.start || raw > window.end) {
+      return {status:400,payload:{success:false,error:'Отчётный период обновился. Загрузите рассылки заново.'}};
+    }
+    cursor = raw;
+  }
   try {
     const token = await getOmToken();
     if (isPlaceholderToken(token)) return {status: 503, payload: {success: false, error: 'OnlyMonster не подключён.'}};
     const identity = createHash('sha256').update(token).digest('hex');
     const campaignKey = resource === 'model-campaigns' ? await readOmCampaignKey() : null;
     const campaignIdentity = campaignKey ? createHash('sha256').update(campaignKey).digest('hex') : '';
-    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}:${campaignIdentity}`;
-    const cached = reports.get(key);
+    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}:${campaignIdentity}:${campaignView === 'first' ? 'first' : ''}`;
+    const cached = window ? undefined : reports.get(key);
     if (cached && Date.now() - cached.at < 120000) return {status: 200, payload: cached.value};
-    const pending = flights.get(key);
+    const pending = window ? undefined : flights.get(key);
     if (pending) return {status: 200, payload: await pending};
     const deadline = Date.now() + 42000;
     const accounts = await loadAccounts(token, identity, deadline);
-    const shared = flights.get(key);
+    const shared = window ? undefined : flights.get(key);
     if (shared) return {status: 200, payload: await shared};
     const account = detail ? accounts.find(row => row.id === query.account) : undefined;
     if (detail && !account) return {status: 404, payload: {success: false, error: 'Модель недоступна в OnlyMonster.'}};
+    if (account && window && cursor) {
+      const request = (path: string) => onlyMonster(path, campaignKey ?? token, deadline, 20000);
+      return {status:200,payload:await loadMassCampaignPage(account.id, window, cursor, request)};
+    }
     const task = !account ? portfolio(accounts, current, previous, token, deadline)
-      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, campaignKey ?? token, deadline, path.includes('/mass-messages?') ? 14000 : 9000))
+      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, campaignKey ?? token, deadline, path.includes('/mass-messages?') ? 14000 : 9000), campaignView === 'first')
         : priceReport(account, current, previous, token, deadline);
     flights.set(key, task);
     try {

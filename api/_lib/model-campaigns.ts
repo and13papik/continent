@@ -1,4 +1,5 @@
-import type { CampaignCounts, CampaignSource, ModelCampaignReport } from '../../modelMetrics.js';
+import { createHash } from 'node:crypto';
+import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignSource, type MassCampaignPage, type ModelCampaignReport } from '../../modelMetrics.js';
 import type { ModelWindow } from './model-metrics.js';
 
 type ReadPage = (path: string) => Promise<unknown>;
@@ -8,12 +9,12 @@ type PageItem = {
   message?: {price_gross?: unknown}; messages?: {step?: unknown; price_gross?: unknown}[];
   stats?: {sent_messages_count?: unknown; viewed_messages_count?: unknown; purchased_messages_count?: unknown; purchased_amount_gross?: unknown};
 };
-type CampaignSample = {date: number; price: number; sent: number; opened: number | null; purchased: number; gross: number};
+type CampaignSample = {price: number; counts: CampaignCounts};
 
 function safeCount(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0; }
 function safeMoney(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
 
-export function readCampaignSample(item: PageItem, kind: Kind, date: number): CampaignSample | null | undefined {
+export function readCampaignSample(item: PageItem, kind: Kind): CampaignSample | null | undefined {
   const isComplete = kind === 'mass' ? item.status === 'done' : item.status === 'sent' || item.status === 'archived';
   if (!isComplete) return undefined;
   const price = kind === 'mass' ? item.message?.price_gross
@@ -22,14 +23,65 @@ export function readCampaignSample(item: PageItem, kind: Kind, date: number): Ca
   if (price === 0) return undefined;
   if (!safeMoney(price) || !safeCount(sent) || !safeCount(purchased) || !safeMoney(gross) || purchased > sent) return null;
   if (!sent) return undefined;
-  return {date, price, sent, opened: kind === 'mass' && safeCount(opened) && opened <= sent && opened >= purchased ? opened : null, purchased, gross};
+  return {price, counts:{campaigns:1, sent, opened: kind === 'mass' && safeCount(opened) && opened <= sent && opened >= purchased ? opened : null, purchased, gross}};
 }
 
-function addCount(base: CampaignCounts | null, sample: CampaignSample): CampaignCounts {
-  if (!base) return {campaigns: 1, sent: sample.sent, opened: sample.opened, purchased: sample.purchased, gross: sample.gross};
-  return {campaigns: base.campaigns + 1, sent: base.sent + sample.sent,
-    opened: base.opened !== null && sample.opened !== null ? base.opened + sample.opened : null,
-    purchased: base.purchased + sample.purchased, gross: Math.round((base.gross + sample.gross) * 100) / 100};
+function campaignRows(body: unknown) {
+  const page = body as {items?: unknown; has_more?: unknown} | null;
+  if (!Array.isArray(page?.items) || typeof page.has_more !== 'boolean') throw Error('OnlyMonster вернул неизвестный формат рассылок.');
+  return {items:page.items as (PageItem | null)[], hasMore:page.has_more};
+}
+
+function historyRow(row: PageItem) {
+  return !['scheduled', 'queued', 'sending'].includes(String(row.status));
+}
+
+function errorText(reason: unknown) {
+  return reason instanceof Error && !['TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'].includes(reason.name)
+    ? reason.message : 'OnlyMonster временно не вернул статистику рассылок.';
+}
+
+export async function loadMassCampaignPage(account: string, window: ModelWindow, cursor: string, request: ReadPage): Promise<MassCampaignPage> {
+  const base = {success:true as const, period:{startDate:window.startDate,endDate:window.endDate}};
+  const path = `accounts/${encodeURIComponent(account)}/mass-messages`;
+  const load = (limit: number) => request(`${path}?${new URLSearchParams({limit:String(limit), to:cursor})}`);
+  try {
+    let response: unknown;
+    try { response = await load(25); } catch (reason) {
+      if (!(reason instanceof Error) || reason.name !== 'TimeoutError') throw reason;
+      response = await load(5);
+    }
+    const body = campaignRows(response);
+    const start = Date.parse(window.start), end = Date.parse(window.end);
+    let oldest = Infinity;
+    let partial = false;
+    let scanned = 0;
+    const entries: MassCampaignPage['entries'] = [];
+    for (const row of body.items) {
+      if (!row || typeof row.id !== 'string' || typeof row.created_at !== 'string') { partial = true; continue; }
+      if (!historyRow(row)) continue;
+      const timestamp = Date.parse(row.created_at);
+      if (!Number.isFinite(timestamp)) { partial = true; continue; }
+      oldest = Math.min(oldest, timestamp);
+      if (timestamp < start || timestamp >= end) continue;
+      scanned++;
+      const sample = readCampaignSample(row,'mass');
+      if (sample === null) { partial = true; continue; }
+      if (!sample) continue;
+      const key = createHash('sha256').update(account).update(':').update(row.id).digest('base64url').slice(0,22);
+      entries.push({key, price:Math.round(sample.price * 100) / 100, counts:sample.counts});
+    }
+    if (!body.hasMore || oldest < start) return {...base,entries,scanned,partial,next:null};
+    if (!Number.isFinite(oldest) || oldest >= Date.parse(cursor)) {
+      return {...base,entries,scanned,partial:true,next:null,error:'OnlyMonster остановил выдачу истории на одной дате. Показаны полученные данные.'};
+    }
+    return {...base,entries,scanned,partial,next:new Date(oldest).toISOString()};
+  } catch (reason) {
+    const timeout = reason instanceof Error && reason.name === 'TimeoutError';
+    const retryable = timeout || reason instanceof TypeError || (reason instanceof Error && /HTTP 5\d\d|частоту запросов/.test(reason.message));
+    const error = timeout ? 'Эта часть истории не успела загрузиться. Можно продолжить с последней полученной страницы.' : errorText(reason);
+    return {...base,entries:[],scanned:0,partial:true,error,next:retryable ? cursor : null,retryable};
+  }
 }
 
 async function campaignSource(account: string, kind: Kind, current: ModelWindow, previous: ModelWindow, request: ReadPage): Promise<CampaignSource> {
@@ -48,8 +100,7 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
     if (kind === 'first') { query.set('offset', String(page * pageSize)); query.set('include_archived', 'true'); }
     if (cursor) query.set('to', cursor);
     try {
-      const body = await request(`${path}?${query}`) as {items?: unknown; has_more?: unknown};
-      if (!Array.isArray(body?.items) || typeof body.has_more !== 'boolean') throw Error('OnlyMonster вернул неизвестный формат рассылок.');
+      const body = campaignRows(await request(`${path}?${query}`));
       let oldest = Infinity;
       for (const raw of body.items) {
         const row = raw as PageItem | null;
@@ -57,20 +108,19 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
         const timestamp = Date.parse(row.created_at);
         if (!Number.isFinite(timestamp)) { partial = true; continue; }
         // The first page may put queued or currently sending campaigns before the dated history.
-        const inHistory = !['scheduled', 'queued', 'sending'].includes(String(row.status));
-        if (inHistory) oldest = Math.min(oldest, timestamp);
+        if (historyRow(row)) oldest = Math.min(oldest, timestamp);
         if (timestamp < lower || timestamp >= upper || (timestamp >= previousEnd && timestamp < middle) || seen.has(row.id)) continue;
         seen.add(row.id);
-        const sample = readCampaignSample(row, kind, timestamp);
+        const sample = readCampaignSample(row, kind);
         if (sample === null) { partial = true; continue; }
         if (!sample) continue;
         const cents = Math.round(sample.price * 100);
         const record = grouped.get(cents) ?? {price: cents / 100, current: null, previous: null};
         const period = timestamp >= middle ? 'current' : 'previous';
-        record[period] = addCount(record[period], sample);
+        record[period] = mergeCampaignCounts(record[period], sample.counts);
         grouped.set(cents, record);
       }
-      if (!body.has_more || oldest < lower) break;
+      if (!body.hasMore || oldest < lower) break;
       if (!Number.isFinite(oldest) || page === maxPages - 1) { partial = true; break; }
       if (kind === 'mass') {
         const next = new Date(oldest).toISOString();
@@ -90,17 +140,16 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
         break;
       }
       partial = true;
-      error = reason instanceof Error && !['TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'].includes(reason.name)
-        ? reason.message : 'OnlyMonster временно не вернул статистику рассылок.';
+      error = errorText(reason);
       break;
     }
   }
-  return {rows: [...grouped.values()].sort((a, b) => (b.current?.sent ?? 0) - (a.current?.sent ?? 0) || a.price - b.price), partial, error};
+  return {rows: sortCampaignPrices([...grouped.values()]), partial, error};
 }
 
-export async function loadModelCampaigns(account: string, current: ModelWindow, previous: ModelWindow, request: ReadPage): Promise<ModelCampaignReport> {
+export async function loadModelCampaigns(account: string, current: ModelWindow, previous: ModelWindow, request: ReadPage, firstOnly = false): Promise<ModelCampaignReport> {
   const [mass, first] = await Promise.all([
-    campaignSource(account, 'mass', current, previous, request),
+    firstOnly ? {rows:[],partial:false} : campaignSource(account, 'mass', current, previous, request),
     campaignSource(account, 'first', current, previous, request),
   ]);
   return {success: true, current: {startDate: current.startDate, endDate: current.endDate},
