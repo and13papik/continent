@@ -2,10 +2,6 @@
   "buildCommand": "npm run build:vercel",
   "rewrites": [
     {
-      "source": "/api/onlymonster/analytics",
-      "destination": "/metrics-paused.json"
-    },
-    {
       "source": "/api/onlymonster/proxy",
       "destination": "/metrics-paused.json"
     },
@@ -25,6 +21,9 @@
   "functions": {
     "api/roster.ts": {
       "includeFiles": "assets/fonts/**",
+      "maxDuration": 60
+    },
+    "api/onlymonster/analytics.ts": {
       "maxDuration": 60
     }
   },

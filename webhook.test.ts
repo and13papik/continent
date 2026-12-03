@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import handler from './api/webhook';
+import pausedHandler, { receiveWebhookWhenEnabled as handler } from './api/webhook';
 import { getSupabaseClient } from './api/_lib/supabase';
 
 vi.mock('./api/_lib/supabase', () => ({ getSupabaseClient: vi.fn() }));
@@ -43,6 +43,12 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('OnlyMonster durable event acknowledgement', () => {
+  it('keeps the production endpoint paused without reading or storing deliveries', async () => {
+    const res: any = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+    await pausedHandler({method:'POST',get body(){throw Error('Payload must not be read');}},res);
+    expect(res.json).toHaveBeenCalledWith({success:true,paused:true});
+    expect(getSupabaseClient).not.toHaveBeenCalled();expect(upsert).not.toHaveBeenCalled();
+  });
   it('stores a signed event using the deployed schema', async () => {
     const result = await invoke(request());
     expect(result.status).toBe(200);
