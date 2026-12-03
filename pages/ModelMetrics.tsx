@@ -183,7 +183,7 @@ function ModelDetail({ account, report, range, headingRef }: {
       </section>
       </div>
     </div>}
-    {view === 'audience' && <section className="ct-mm-panel"><header className="ct-mm-heading"><div><h3>Новые и существующие подписчики</h3><p>Конверсия считается среди подписавшихся и купивших в одном периоде.</p></div></header>
+    {view === 'audience' && <section className="ct-mm-panel"><header className="ct-mm-heading"><div><h3>Новые и существующие подписчики</h3><p>Конверсия показывает, какая доля новых подписчиков заплатила в том же периоде, включая оплату подписки.</p></div></header>
       <ComparisonTable fields={audienceFields} account={account}/>
     </section>}
     <section className="ct-mm-panel" aria-label={view === 'prices' ? 'Цены PPV' : view === 'audience' ? 'Покупатели PPV' : 'Сравнение по дням'} aria-busy={loading}>
