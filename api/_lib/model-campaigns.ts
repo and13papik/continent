@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignSource, type MassCampaignPage, type ModelCampaignReport } from '../../modelMetrics.js';
+import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignSource, type MassCampaignExclusion, type MassCampaignPage, type ModelCampaignReport } from '../../modelMetrics.js';
 import type { ModelWindow } from './model-metrics.js';
 
 type ReadPage = (path: string) => Promise<unknown>;
@@ -15,7 +15,7 @@ function safeCount(value: unknown): value is number { return typeof value === 'n
 function safeMoney(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0; }
 
 export function readCampaignSample(item: PageItem, kind: Kind): CampaignSample | null | undefined {
-  const isComplete = kind === 'mass' ? item.status === 'done' : item.status === 'sent' || item.status === 'archived';
+  const isComplete = kind === 'mass' ? item.status === 'done' || item.status === 'unsent' : item.status === 'sent' || item.status === 'archived';
   if (!isComplete) return undefined;
   const price = kind === 'mass' ? item.message?.price_gross
     : Array.isArray(item.messages) ? item.messages.find(message => message?.step === 0)?.price_gross : undefined;
@@ -24,6 +24,15 @@ export function readCampaignSample(item: PageItem, kind: Kind): CampaignSample |
   if (!safeMoney(price) || !safeCount(sent) || !safeCount(purchased) || !safeMoney(gross) || purchased > sent) return null;
   if (!sent) return undefined;
   return {price, counts:{campaigns:1, sent, opened: kind === 'mass' && safeCount(opened) && opened <= sent && opened >= purchased ? opened : null, purchased, gross}};
+}
+
+function massExclusion(item: PageItem): MassCampaignExclusion['reason'] {
+  const {sent_messages_count: sent, purchased_messages_count: purchased, purchased_amount_gross: gross} = item.stats ?? {};
+  const price = item.message?.price_gross;
+  if ((item.status !== 'done' && item.status !== 'unsent') || sent === 0) return 'delivery';
+  if (!safeMoney(price) || (price === 0 && ((safeCount(purchased) && purchased > 0) || (safeMoney(gross) && gross > 0)))) return 'price';
+  if (!safeCount(sent) || !safeCount(purchased) || !safeMoney(gross) || purchased > sent) return 'statistics';
+  return 'free';
 }
 
 function campaignRows(body: unknown) {
@@ -57,6 +66,7 @@ export async function loadMassCampaignPage(account: string, window: ModelWindow,
     let partial = false;
     let scanned = 0;
     const entries: MassCampaignPage['entries'] = [];
+    const excluded: MassCampaignExclusion[] = [];
     for (const row of body.items) {
       if (!row || typeof row.id !== 'string' || typeof row.created_at !== 'string') { partial = true; continue; }
       if (!historyRow(row)) continue;
@@ -65,17 +75,19 @@ export async function loadMassCampaignPage(account: string, window: ModelWindow,
       oldest = Math.min(oldest, timestamp);
       if (timestamp < start || timestamp >= end) continue;
       scanned++;
-      const sample = readCampaignSample(row,'mass');
-      if (sample === null) { partial = true; continue; }
-      if (!sample) continue;
       const key = createHash('sha256').update(account).update(':').update(row.id).digest('base64url').slice(0,22);
-      entries.push({key, price:Math.round(sample.price * 100) / 100, counts:sample.counts});
+      const sample = readCampaignSample(row,'mass');
+      if (sample) {
+        entries.push({key, price:Math.round(sample.price * 100) / 100, counts:sample.counts, recalled: row.status === 'unsent'});
+      } else {
+        excluded.push({key,reason:massExclusion(row)});
+      }
     }
-    if (!body.hasMore || oldest < start) return {...base,entries,scanned,partial,next:null};
+    if (!body.hasMore || oldest < start) return {...base,entries,excluded,scanned,partial,next:null};
     if (!Number.isFinite(oldest) || oldest >= Date.parse(cursor)) {
-      return {...base,entries,scanned,partial:true,next:null,error:'OnlyMonster остановил выдачу истории на одной дате. Показаны полученные данные.'};
+      return {...base,entries,excluded,scanned,partial:true,next:null,error:'OnlyMonster остановил выдачу истории на одной дате. Показаны полученные данные.'};
     }
-    return {...base,entries,scanned,partial,next:new Date(oldest).toISOString()};
+    return {...base,entries,excluded,scanned,partial,next:new Date(oldest).toISOString()};
   } catch (reason) {
     const timeout = reason instanceof Error && reason.name === 'TimeoutError';
     const retryable = timeout || reason instanceof TypeError || (reason instanceof Error && /HTTP 5\d\d|частоту запросов/.test(reason.message));

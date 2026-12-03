@@ -41,6 +41,10 @@
 .ct-mm-price-summary > div { display: grid; gap: 4px; padding: 10px 12px; border-radius: 9px; background: var(--ct-accent-soft); }
 .ct-mm-price-summary span { color: var(--ct-muted); font-size: 11px; }
 .ct-mm-price-summary strong { color: var(--ct-accent); font-size: 15px; }
+.ct-mm-campaign-coverage > div { background: var(--ct-soft); }
+.ct-mm-campaign-coverage strong { color: var(--ct-text); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ct-mm-campaign-coverage strong span { margin-inline: 3px; }
+@media (max-width: 470px) { .ct-mm-campaign-coverage { grid-template-columns: 1fr; } }
 .ct-mm-price-view { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 10px; font-size: 11px; color: var(--ct-muted); }
 .ct-mm-chart-panel { padding: 14px 17px; border-top: 1px solid var(--ct-line); }
 .ct-mm-chart-panel header, .ct-mm-chart-labels { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

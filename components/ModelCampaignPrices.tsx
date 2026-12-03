@@ -1,26 +1,36 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { omMoney } from './OnlyMonsterOperators';
-import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignPeriod, type CampaignPrice, type CampaignSource, type MassCampaignEntry, type MassCampaignPage, type ModelCampaignReport, type ModelPortfolio } from '../modelMetrics';
+import { mergeCampaignCounts, sortCampaignPrices, type CampaignCounts, type CampaignPeriod, type CampaignPrice, type CampaignSource, type MassCampaignEntry, type MassCampaignExclusion, type MassCampaignPage, type ModelCampaignReport, type ModelPortfolio } from '../modelMetrics';
 
 const count = (value?: number | null) => value == null ? '—' : value.toLocaleString('ru-RU');
 const rate = (value: number | null) => value === null ? '—' : `${value.toLocaleString('ru-RU', {maximumFractionDigits: 1})}%`;
 const ratio = (item: CampaignCounts | null, kind: 'opened' | 'purchased') => item?.sent && item[kind] != null ? item[kind] / item.sent * 100 : null;
 
 const periods = ['current','previous'] as const;
+const periodLabels = {current:'Основной период',previous:'Период сравнения'};
 const pageDate = new Intl.DateTimeFormat('ru-RU', {timeZone:'Europe/Kyiv', day:'numeric', month:'long'});
 type History = {
   entries: Map<string, MassCampaignEntry>;
+  excluded: Map<string, MassCampaignExclusion['reason']>;
   cursor?: string | null;
   partial: boolean;
   error?: string;
 };
 
 function emptyHistory(): History {
-  return {entries:new Map(),partial:false};
+  return {entries:new Map(),excluded:new Map(),partial:false};
 }
 
-function summarizeHistory(history: Record<CampaignPeriod,History>): CampaignSource {
+function historyCoverage(window: History) {
+  const excluded = {free:0,price:0,delivery:0,statistics:0};
+  for (const reason of window.excluded.values()) excluded[reason]++;
+  let recalled = 0;
+  for (const entry of window.entries.values()) if (entry.recalled) recalled++;
+  return {paid:window.entries.size,recalled,...excluded};
+}
+
+function summarizeHistory(history: Record<CampaignPeriod,History>) {
   const grouped = new Map<number, CampaignPrice>();
   for (const range of periods) {
     for (const {price,counts} of history[range].entries.values()) {
@@ -34,6 +44,7 @@ function summarizeHistory(history: Record<CampaignPeriod,History>): CampaignSour
     rows:sortCampaignPrices([...grouped.values()]),
     partial:windows.some(window => window.cursor !== null || window.partial),
     error:[...new Set(windows.flatMap(window => window.error ? [window.error] : []))].join(' ') || undefined,
+    coverage:{current:historyCoverage(history.current),previous:historyCoverage(history.previous)},
   };
 }
 
@@ -42,7 +53,7 @@ export default function ModelCampaignPrices({query, period, load, loadMass, erro
   loadMass: (query: URLSearchParams, signal: AbortSignal) => Promise<MassCampaignPage>;
   errorLabel: (error: unknown) => string;
 }) {
-  const [mass, setMass] = useState<CampaignSource | null>(null);
+  const [mass, setMass] = useState<ReturnType<typeof summarizeHistory> | null>(null);
   const [first, setFirst] = useState<CampaignSource | null>(null);
   const [kind, setKind] = useState<'mass' | 'first'>('mass');
   const [busy, setBusy] = useState(false);
@@ -51,6 +62,8 @@ export default function ModelCampaignPrices({query, period, load, loadMass, erro
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
   const source = kind === 'mass' ? mass : first;
+  const cover = kind === 'mass' ? mass?.coverage : undefined;
+  const hasHistory = cover && periods.some(range => Object.values(cover[range]).some(value => value > 0));
   const resumable = mass !== null && periods.some(range => history.current[range].cursor !== null);
   const measure = kind === 'mass' ? 'opened' : 'purchased';
   const eligible = (source?.rows ?? []).flatMap(row => {
@@ -89,7 +102,13 @@ export default function ModelCampaignPrices({query, period, load, loadMass, erro
           window.error = 'Отчётный период обновился. Загрузите сводку ещё раз.';
           break;
         }
-        for (const row of result.entries) if (!window.entries.has(row.key)) window.entries.set(row.key,row);
+        for (const row of result.entries) {
+          if (!window.entries.has(row.key)) window.entries.set(row.key,row);
+          window.excluded.delete(row.key);
+        }
+        for (const {key,reason} of result.excluded ?? []) {
+          if (!window.entries.has(key)) window.excluded.set(key,reason);
+        }
         window.cursor = result.next;
         window.error = result.error;
         if (result.retryable) break;
@@ -150,10 +169,28 @@ export default function ModelCampaignPrices({query, period, load, loadMass, erro
     </>}
     {source && <>
       {source.partial && (!busy || kind === 'first') && <p className="ct-mm-notice" role="status">{source.error || 'История загружена частично. Показаны доступные записи.'}</p>}
+      {hasHistory && cover && <div className="ct-mm-price-summary ct-mm-campaign-coverage" aria-label="Какие рассылки учтены">
+        {periods.map(range => {
+          const stats = cover[range];
+          const details = [
+            stats.recalled ? `Отозвано из платных · ${count(stats.recalled)}` : '',
+            stats.price ? `Цена неизвестна · ${count(stats.price)}` : '',
+            stats.delivery ? `Отправка не подтверждена · ${count(stats.delivery)}` : '',
+            stats.statistics ? `Счётчики недоступны · ${count(stats.statistics)}` : '',
+          ].filter(Boolean);
+          return <div key={range}>
+            <span>{periodLabels[range]}</span>
+            <strong>Платные с данными · {count(stats.paid)} <span aria-hidden="true">/</span> Бесплатные · {count(stats.free)}</strong>
+            {details.length > 0 && <span>{details.join('  •  ')}</span>}
+          </div>;
+        })}
+      </div>}
       {showRanking && <div className="ct-mm-price-summary"><div><span>{kind === 'mass' ? 'Чаще открывали' : 'Чаще покупали'}</span><strong>{omMoney(highest.price)} · {rate(highest.observed)}</strong></div><div><span>{kind === 'mass' ? 'Реже открывали' : 'Реже покупали'}</span><strong>{omMoney(lowest.price)} · {rate(lowest.observed)}</strong></div></div>}
       {source.rows.length > 0 ? <div className="ct-mm-scroll ct-mm-campaign-scroll"><table className="ct-mm-table ct-mm-price-table"><thead><tr><th>Цена</th><th>Кампании</th><th>Отправлено</th>{kind === 'mass' && <th>Открыто</th>}<th>Куплено</th><th>GROSS / 100 отправок</th><th>{kind === 'mass' ? 'Открытия ранее' : 'Покупки ранее'}</th></tr></thead><tbody>{source.rows.map(renderCampaign)}</tbody></table></div>
-        : !source.partial && <p className="ct-mm-note">За эти периоды нет подходящих завершённых платных рассылок.</p>}
-      {source.rows.length > 0 && <p className="ct-mm-note">{kind === 'first' ? 'Учитываем первый шаг приоритетной рассылки, если он платный. OnlyMonster отдаёт для него отправки и покупки.' : 'Открытия и покупки считаются от числа отправок обычной рассылки.'} Для выделения лучших и худших цен нужно хотя бы 100 отправок в двух кампаниях на каждую цену.</p>}
+        : !source.partial && <p className="ct-mm-note">{kind === 'first' ? 'За эти периоды нет завершённых кампаний с платным первым сообщением.'
+          : hasHistory ? 'В таблицу по ценам входят платные рассылки с известной ценой и счётчиками отправки.'
+            : 'OnlyMonster не вернул обычных рассылок за выбранные периоды.'}</p>}
+      {source.rows.length > 0 && <p className="ct-mm-note">{kind === 'first' ? 'Учитываем первый шаг приоритетной рассылки, если он платный. OnlyMonster отдаёт для него отправки и покупки.' : 'Учитываем отправленные платные рассылки, включая отозванные, если OnlyMonster сохранил их счётчики.'} Для выделения лучших и худших цен нужно хотя бы 100 отправок в двух кампаниях на каждую цену.</p>}
     </>}
     {canConfigureKey && <Link className="ct-button" to="/settings">Настроить ключ OnlyMonster</Link>}
   </section>;
