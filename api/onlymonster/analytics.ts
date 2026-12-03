@@ -1988,10 +1988,10 @@ export default async function handler(req: any, res: any) {
   // Only the manually requested shift report is enabled. Legacy live/account
   // resources stay disabled even when an old client calls this endpoint.
   res.setHeader('Cache-Control', 'no-store');
-  if (queryParams.resource === 'model-metrics' || queryParams.resource === 'model-prices') {
+  if (['model-metrics', 'model-prices', 'model-campaigns'].includes(queryParams.resource)) {
     if (method !== 'GET') return sendJson(res, 405, {error: 'Method not allowed'});
     if (actor.role !== 'owner') return sendJson(res, 403, {success: false, error: 'Доступно только овнеру.'});
-    const {status, payload} = await modelMetrics(queryParams, queryParams.resource === 'model-prices');
+    const {status, payload} = await modelMetrics(queryParams, queryParams.resource);
     return sendJson(res, status, payload);
   }
   if (queryParams.resource === 'operator-history' && (method === 'GET' || method === 'POST')) {

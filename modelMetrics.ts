@@ -9,10 +9,19 @@ export const modelFields = {
   renewed_paid_fans_count: 'Продления подписок',
   spender_revenue_avg: 'Выручка на покупателя',
   transactions_count: 'Платежи',
+  new_spenders_count: 'Покупатели среди новых подписчиков',
+  new_fan_to_spender_conversion_percent: 'Конверсия новых подписчиков в покупку',
+  new_fan_revenue_avg: 'Выручка на нового подписчика',
+  new_fans_revenue: 'Выручка от новых подписчиков',
+  existing_fans_revenue: 'Выручка от остальных подписчиков',
+  spender_transactions_avg: 'Платежей на покупателя',
+  tracking_links_fans_count: 'Подписки по трекинг-ссылкам',
+  trial_links_fans_count: 'Подписки по пробным ссылкам',
 } as const;
 export type ModelField = keyof typeof modelFields;
 export type ModelValues = Record<ModelField, number | null>;
 export type ModelPeriod = {startDate: string; endDate: string};
+export type ModelRange = {days: 7 | 30} | {month: string; baseline: string};
 export type ModelAccount = {id: string; name: string; avatar: string};
 export type ModelOverview = ModelAccount & {current: ModelValues | null; previous: ModelValues | null; error?: string};
 export type ModelPortfolio = {success: true; accounts: ModelOverview[]; current: ModelPeriod; previous: ModelPeriod; generatedAt: string};
@@ -24,13 +33,44 @@ export const priceBands = [
   {label: 'От $70', upper: Infinity},
 ];
 export type PriceBucket = {count: number; gross: number};
+export type DailyModelSales = {date: string; gross: number; ppvGross: number};
+export type ModelAudienceSales = {buyers: number; purchasesPerBuyer: number | null; repeatBuyerShare: number | null; topThreeGrossShare: number | null; firstPrices: {price: number; buyers: number}[]};
 export type ModelPriceReport = {
   success: true; current: ModelPeriod; previous: ModelPeriod;
   currentPrices: PriceBucket[]; previousPrices: PriceBucket[];
   exactPrices: {price: number; count: number; previous: number; gross: number}[];
-  days: {date: string; gross: number; ppvGross: number}[];
+  days: DailyModelSales[]; previousDays: DailyModelSales[];
+  audience: ModelAudienceSales | null; previousAudience: ModelAudienceSales | null;
   pendingReturns: number; unknownAmounts: number; partial: boolean; generatedAt: string;
 };
+
+export type CampaignCounts = {campaigns: number; sent: number; opened: number | null; purchased: number; gross: number};
+export type CampaignPrice = {price: number; current: CampaignCounts | null; previous: CampaignCounts | null};
+export type CampaignSource = {rows: CampaignPrice[]; partial: boolean; error?: string};
+export type ModelCampaignReport = {success: true; current: ModelPeriod; previous: ModelPeriod; generatedAt: string; mass: CampaignSource; first: CampaignSource};
+
+export function offsetModelMonth(month: string, count: number) {
+  const date = new Date(`${month}-01T12:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + count);
+  return date.toISOString().slice(0, 7);
+}
+
+export function modelDayCount(period: ModelPeriod) {
+  return Math.round((Date.parse(period.endDate) - Date.parse(period.startDate)) / 86400000) + 1;
+}
+
+export function revenueChanges(current: ModelValues, previous: ModelValues) {
+  const fields = ['ppv_revenue', 'subs_revenue', 'tips_revenue', 'post_revenue'] as const;
+  const sources = fields.flatMap<{label: string; amount: number}>(field => {
+    const now = current[field], before = previous[field];
+    return now !== null && before !== null ? [{label: modelFields[field], amount: Math.round((now - before) * 100) / 100}] : [];
+  });
+  if (sources.length === fields.length && current.total_revenue !== null && previous.total_revenue !== null) {
+    const remainder = current.total_revenue - previous.total_revenue - sources.reduce((sum, item) => sum + item.amount, 0);
+    if (Math.abs(remainder) >= .01) sources.push({label: 'Прочая выручка', amount: Math.round(remainder * 100) / 100});
+  }
+  return sources.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+}
 
 type Observation = {field: ModelField; check: string; change: number; current: number; previous: number};
 export function modelObservations(current: ModelValues, previous: ModelValues): Observation[] {

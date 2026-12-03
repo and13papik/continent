@@ -1,4 +1,4 @@
-.ct-model-metrics { display: grid; min-width: 0; gap: 16px; }
+.ct-model-metrics { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 16px; }
 .ct-mm-panel { min-width: 0; overflow: hidden; border: 1px solid var(--ct-line); border-radius: 17px; background: var(--ct-panel); }
 .ct-mm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 15px; }
 .ct-mm-toolbar p { flex: 1; color: var(--ct-muted); font-size: 13px; }
@@ -24,7 +24,7 @@
 .ct-mm-change { display: inline-block; padding: 3px 6px; border-radius: 6px; background: var(--ct-soft); color: var(--ct-muted); white-space: nowrap; font-size: 11px; }
 .ct-mm-change[data-color=up] { background: var(--ct-green-bg); color: var(--ct-green); }
 .ct-mm-change[data-color=down] { background: var(--ct-rose-bg); color: var(--ct-rose); }
-.ct-mm-detail { display: grid; gap: 12px; min-width: 0; }
+.ct-mm-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .ct-mm-model-title { display: flex; align-items: center; gap: 9px; padding: 5px 2px; }
 .ct-mm-model-title .ct-mm-avatar { width: 35px; height: 35px; }
 .ct-mm-detail-grid { display: grid; align-items: start; gap: 12px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
@@ -53,6 +53,31 @@
 .ct-mm-chart i { position: absolute; inset: auto 0 0; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--ct-accent) 72%, var(--ct-panel)); }
 .ct-mm-chart-labels { margin-top: 5px; color: var(--ct-muted); font-size: 11px; }
 .ct-mm-chart-labels strong { color: var(--ct-text); }
+.ct-mm-month-inputs { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ct-mm-month-inputs label, .ct-mm-select { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ct-muted); font-size: 12px; }
+.ct-mm-month-inputs input, .ct-mm-select select { border: 1px solid var(--ct-line); border-radius: 7px; padding: 5px 8px; background: var(--ct-soft); color: var(--ct-text); }
+.ct-mm-month-inputs p { flex: 1 1 100%; color: var(--ct-gold); }
+.ct-mm-delta { font-variant-numeric: tabular-nums; }
+.ct-mm-delta .ct-mm-change { margin-inline-start: 2px; }
+.ct-mm-stack { display: grid; min-width: 0; gap: 12px; }
+.ct-mm-detail-tabs { width: fit-content; flex-wrap: wrap; }
+.ct-mm-source-deltas { display: grid; padding: 0 16px 12px; font-size: 13px; }
+.ct-mm-source-deltas div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: 1px solid var(--ct-line); }
+.ct-mm-source-deltas dd { font-variant-numeric: tabular-nums; font-weight: 650; }
+.ct-mm-source-deltas dd[data-color=up] { color: var(--ct-green); }
+.ct-mm-source-deltas dd[data-color=down] { color: var(--ct-rose); }
+.ct-mm-inline-note { padding-inline: 0; }
+.ct-mm-chart-legend { display: flex; gap: 12px; align-items: center; font-size: 11px; color: var(--ct-muted); }
+.ct-mm-chart-legend span::before { display: inline-block; content: ''; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: color-mix(in srgb, var(--ct-accent) 28%, var(--ct-panel)); }
+.ct-mm-chart-legend span:last-child::before { background: var(--ct-accent); }
+.ct-mm-paired-chart i[data-series=previous] { left: 0; right: 51%; background: color-mix(in srgb, var(--ct-accent) 28%, var(--ct-panel)); }
+.ct-mm-paired-chart i[data-series=current] { right: 0; left: 51%; background: var(--ct-accent); }
+.ct-mm-day-table { margin-top: 12px; }
+.ct-mm-day-table summary { cursor: pointer; color: var(--ct-accent); font-weight: 600; font-size: 12px; padding-block: 4px; }
+.ct-mm-day-table table { min-width: 350px; margin-top: 6px; }
+.ct-mm-campaign-scroll { max-height: 360px; overflow: auto; }
+.ct-mm-campaign-scroll thead { position: sticky; top: 0; }
+@media(max-width: 620px) { .ct-mm-paired-chart { gap: 1px; } .ct-mm-month-inputs input { max-width: 125px; } }
 .ct-model-metrics :is(button,select):focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }
 @media(max-width: 960px) { .ct-mm-detail-grid { grid-template-columns: minmax(0,1fr); } }
 @media(max-width: 620px) { .ct-mm-toolbar p { flex-basis: calc(100% - 135px); } .ct-mm-table :is(th,td) { padding-inline: 8px; } .ct-mm-table :is(th,td):first-child { padding-left: 12px; } }
