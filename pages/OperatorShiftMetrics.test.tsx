@@ -9,7 +9,7 @@ const report=(date='2026-12-03',shift=2):OperatorShiftReport=>({success:true,dat
 const button=(text:string)=>renderer.root.findAllByType('button').find(node=>node.children.includes(text))!;
 beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-03T08:30:00Z'));vi.stubGlobal('fetch',vi.fn(async(url:string)=>{const u=new URL(url,'http://test');return new Response(JSON.stringify(report(u.searchParams.get('date')!,Number(u.searchParams.get('shift')))));}));});
 afterEach(()=>{if(renderer)act(()=>renderer.unmount());vi.useRealTimers();vi.unstubAllGlobals();});
-const mount=async()=>act(async()=>{renderer=TestRenderer.create(<OperatorShiftMetrics/>,{createNodeMock:el=>el.type==='dialog'?{showModal(){},close(){}}:null});});
+const mount=async()=>act(async()=>{vi.stubGlobal('document',{body:{style:{overflow:''}}});renderer=TestRenderer.create(<OperatorShiftMetrics/>,{createNodeMock:el=>el.type==='dialog'?{showModal(){},close(){}}:null});});
 describe('manual-only metrics screen',()=>{
   it('loads once, never polls, and filters/details do not trigger more API calls',async()=>{
     await mount();expect(fetch).toHaveBeenCalledTimes(1);expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('resource=shift-operators');
