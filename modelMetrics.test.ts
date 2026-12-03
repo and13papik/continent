@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
-import { loadModelCampaigns } from './api/_lib/model-campaigns';
+import { loadMassCampaignPage, loadModelCampaigns } from './api/_lib/model-campaigns';
 import handler from './api/onlymonster/analytics';
 
 const mock = vi.hoisted(() => ({token: vi.fn(), campaignKey: vi.fn(), session: vi.fn()}));
@@ -21,6 +21,33 @@ describe('model metrics', () => {
     mock.session.mockResolvedValue({role: 'owner'});
   });
   afterEach(() => {vi.clearAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
+
+  it('resumes ordinary campaign history with stable keys and keeps each date window independent', async () => {
+    const stamp = '2026-11-29T04:30:00.000Z';
+    const item = (id: string, created_at = stamp) => ({
+      id, status:'done', created_at, message:{price_gross:15},
+      stats:{sent_messages_count:80, viewed_messages_count:10, purchased_messages_count:3, purchased_amount_gross:45},
+    });
+    const request = vi.fn(async (path: string) => {
+      const {searchParams} = new URL(path,'https://example.test');
+      if (searchParams.get('to') === current.end) return {items:[item('overlap'), item('future',current.end)],has_more:true};
+      expect(searchParams.get('to')).toBe(stamp);
+      return {items:[item('overlap'), item('older','2026-11-27T00:00:00Z'), item('outside','2026-11-19T00:00:00Z')],has_more:true};
+    });
+    const initial = await loadMassCampaignPage('5',current,current.end,request);
+    expect(initial).toMatchObject({next:stamp,scanned:1,partial:false});
+    const resumed = await loadMassCampaignPage('5',current,initial.next!,request);
+    expect(resumed).toMatchObject({next:null,scanned:2,partial:false});
+    expect(resumed.entries[0].key).toBe(initial.entries[0].key);
+    expect(JSON.stringify(resumed)).not.toContain('overlap');
+  });
+
+  it('preserves the cursor after consecutive provider timeouts', async () => {
+    const request = vi.fn().mockRejectedValue(new DOMException('Timed out','TimeoutError'));
+    const result = await loadMassCampaignPage('5',current,current.end,request);
+    expect(result).toMatchObject({entries:[],next:current.end,partial:true,retryable:true});
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 
   it('uses completed Kyiv days with no overlap, including a purchase exactly at midnight', () => {
     expect(current).toEqual({startDate: '2026-11-26', endDate: '2026-12-02', start: '2026-11-25T22:00:00.000Z', end: '2026-12-02T22:00:00.000Z'});

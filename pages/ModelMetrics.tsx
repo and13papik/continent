@@ -191,7 +191,7 @@ function ModelDetail({ account, report, range, headingRef }: {
       {error && <p className="ct-mm-notice" role="alert">{error}</p>}
       {priceReport && (view === 'prices' ? <PriceDetails report={priceReport}/> : <ModelSalesBreakdown report={priceReport} view={view}/>)}
     </section>
-    <div hidden={view !== 'prices'}><ModelCampaignPrices query={modelRangeParams(range, 'model-campaigns', account.id).toString()} period={report} load={(query, signal) => getModelReport(query, signal)} errorLabel={modelErrorLabel}/></div>
+    <div hidden={view !== 'prices'}><ModelCampaignPrices query={modelRangeParams(range, 'model-campaigns', account.id).toString()} period={report} load={getModelReport} loadMass={getModelReport} errorLabel={modelErrorLabel}/></div>
   </section>;
 }
 
