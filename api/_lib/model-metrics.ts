@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { getOmToken, isPlaceholderToken } from './om-store.js';
+import { readOmCampaignKey } from './om-campaign-key.js';
 import { getKyivDateStr, kyivWallTimeToUTC } from './shifts.js';
 import { offsetShiftDate } from '../../operatorHistory.js';
 import { modelFields, offsetModelMonth, priceBands, type DailyModelSales, type ModelAccount, type ModelAudienceSales, type ModelCampaignReport, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelValues } from '../../modelMetrics.js';
@@ -92,6 +93,23 @@ async function loadAccounts(token: string, identity: string, deadline: number) {
   const result = [...accounts.values()];
   remember(accountCache, identity, result);
   return result;
+}
+
+export async function validateOmCampaignKey(token: string) {
+  const accountToken = await getOmToken();
+  if (isPlaceholderToken(accountToken)) throw Error('Основной ключ OnlyMonster не подключён.');
+  const identity = createHash('sha256').update(accountToken).digest('hex');
+  const deadline = Date.now() + 18000;
+  const [account] = await loadAccounts(accountToken, identity, deadline);
+  if (!account) throw Error('Для проверки нужен хотя бы один подключённый аккаунт OnlyFans.');
+  const prefix = `accounts/${encodeURIComponent(account.id)}`;
+  const results = await Promise.allSettled([
+    onlyMonster(`${prefix}/mass-messages?limit=1`, token, deadline),
+    onlyMonster(`${prefix}/priority-mass-message-campaigns?limit=1`, token, deadline),
+  ]);
+  const errors = [...new Set(results.flatMap(result => result.status === 'rejected' ? [safeError(result.reason)]
+    : Array.isArray(result.value?.items) && typeof result.value.has_more === 'boolean' ? [] : ['OnlyMonster не подтвердил доступ к отчёту рассылок.']))];
+  if (errors.length) throw Error(errors.join(' '));
 }
 
 async function overview(account: Account, window: ModelWindow, token: string, deadline: number): Promise<ModelValues> {
@@ -249,7 +267,9 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
     const token = await getOmToken();
     if (isPlaceholderToken(token)) return {status: 503, payload: {success: false, error: 'OnlyMonster не подключён.'}};
     const identity = createHash('sha256').update(token).digest('hex');
-    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}`;
+    const campaignKey = resource === 'model-campaigns' ? await readOmCampaignKey() : null;
+    const campaignIdentity = campaignKey ? createHash('sha256').update(campaignKey).digest('hex') : '';
+    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}:${campaignIdentity}`;
     const cached = reports.get(key);
     if (cached && Date.now() - cached.at < 120000) return {status: 200, payload: cached.value};
     const pending = flights.get(key);
@@ -261,7 +281,7 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
     const account = detail ? accounts.find(row => row.id === query.account) : undefined;
     if (detail && !account) return {status: 404, payload: {success: false, error: 'Модель недоступна в OnlyMonster.'}};
     const task = !account ? portfolio(accounts, current, previous, token, deadline)
-      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, token, deadline))
+      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, campaignKey ?? token, deadline))
         : priceReport(account, current, previous, token, deadline);
     flights.set(key, task);
     try {

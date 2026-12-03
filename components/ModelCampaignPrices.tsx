@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { omMoney } from './OnlyMonsterOperators';
 import type { CampaignCounts, CampaignPrice, ModelCampaignReport, ModelPortfolio } from '../modelMetrics';
 
@@ -24,6 +25,7 @@ export default function ModelCampaignPrices({query, period, load, errorLabel}: {
   }).sort((a, b) => b.observed - a.observed);
   const highest = eligible[0], lowest = eligible.at(-1);
   const showRanking = !source?.partial && highest && lowest && highest.observed > lowest.observed;
+  const canConfigureKey = /(?:mass_messages\.view|Ключ OnlyMonster|API-ключ OnlyMonster)/i.test(source?.error || error);
 
   async function fetchCampaigns() {
     const request = new AbortController(); active.current = request;
@@ -57,5 +59,6 @@ export default function ModelCampaignPrices({query, period, load, errorLabel}: {
         : !source.error && <p className="ct-mm-note">За эти периоды нет подходящих завершённых платных рассылок.</p>}
       {source.rows.length > 0 && <p className="ct-mm-note">{kind === 'first' ? 'Учитываем первый шаг приоритетной рассылки, если он платный. OnlyMonster отдаёт для него отправки и покупки.' : 'Открытия и покупки считаются от числа отправок обычной рассылки.'} Для выделения лучших и худших цен нужно хотя бы 100 отправок в двух кампаниях на каждую цену.</p>}
     </>}
+    {canConfigureKey && <Link className="ct-button" to="/settings">Настроить ключ OnlyMonster</Link>}
   </section>;
 }
