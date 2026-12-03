@@ -1,7 +1,9 @@
-import { requireSession } from '../_lib/auth.js';
+import { requireSession, readBody } from '../_lib/auth.js';
 import { getOmToken, setOmToken, getOmWebhookId, setOmWebhookId, isKvConfigured, isPlaceholderToken } from '../_lib/om-store.js';
 import { getSupabaseCredentials } from '../_lib/supabase.js';
 import { clearAuthFailure } from './analytics.js';
+import { validateOmCampaignKey } from '../_lib/model-metrics.js';
+import { campaignVaultUnavailable, readOmCampaignKey, saveOmCampaignKey } from '../_lib/om-campaign-key.js';
 
 function sendJson(res: any, status: number, data: any) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
@@ -15,8 +17,10 @@ function sendJson(res: any, status: number, data: any) {
 }
 
 export default async function handler(req: any, res: any) {
-  if (!await requireSession(req, res, req.method !== 'GET')) return;
   const method = req.method || 'GET';
+  const campaignSettings = (req.query?.section ?? new URL(req.url || '/', 'http://localhost').searchParams.get('section')) === 'campaigns';
+  if (!await requireSession(req, res, campaignSettings || method !== 'GET')) return;
+  if (campaignSettings) return campaignKeySettings(req, res, method);
   const kvActive = isKvConfigured();
 
   if (method === 'GET') {
@@ -81,4 +85,27 @@ export default async function handler(req: any, res: any) {
   }
 
   return sendJson(res, 405, { error: "Method not allowed" });
+}
+
+async function campaignKeySettings(req: any, res: any, method: string) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (method === 'GET') {
+      const current = await readOmCampaignKey();
+      return sendJson(res, 200, {success: true, configured: Boolean(current), editable: true});
+    }
+    if (method !== 'POST') return sendJson(res, 405, {success: false, error: 'Method not allowed'});
+    const {token} = readBody(req);
+    const key = typeof token === 'string' ? token.trim() : '';
+    if (!/^[!-~]{20,512}$/.test(key) || isPlaceholderToken(key)) return sendJson(res, 400, {success: false, error: 'Вставь действующий API-ключ OnlyMonster.'});
+    try { await validateOmCampaignKey(key); } catch (reason) {
+      const message = reason instanceof Error && !['AbortError', 'TimeoutError', 'TypeError', 'SyntaxError'].includes(reason.name)
+        ? reason.message : 'OnlyMonster временно не подтвердил доступ. Повтори проверку.';
+      return sendJson(res, 422, {success: false, error: message});
+    }
+    await saveOmCampaignKey(key);
+    return sendJson(res, 200, {success: true, configured: true, editable: true});
+  } catch {
+    return sendJson(res, 503, {success: false, error: campaignVaultUnavailable});
+  }
 }

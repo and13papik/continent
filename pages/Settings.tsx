@@ -30,6 +30,7 @@ import { Eraser, AlertTriangle, CheckCircle2, ShieldAlert, Sparkles, RefreshCw, 
 import PeriodBadge from '../components/PeriodBadge';
 import AuditHistory from '../components/AuditHistory';
 import { ShiftAnalysisSetting } from '../components/ShiftAnalysisSetting';
+import CampaignKeySetting from '../components/CampaignKeySetting';
 import { runMigrationDryRun, MigrationDryRunResult } from '../scripts/dry_run_migration';
 
 interface SettingsProps {
@@ -579,6 +580,7 @@ const Settings: React.FC<SettingsProps> = ({ state, updateState, userRole }) => 
       </section>}
 
       <ShiftAnalysisSetting state={state} updateState={updateState} userRole={userRole} />
+      {userRole === 'owner' && <CampaignKeySetting />}
       {userRole === 'owner' && <AuditHistory />}
 
       {homelessCount > 0 && (

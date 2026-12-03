@@ -3,9 +3,10 @@ import { modelMonthWindows, modelWindows, summarizeModelTransactions } from './a
 import { loadModelCampaigns } from './api/_lib/model-campaigns';
 import handler from './api/onlymonster/analytics';
 
-const mock = vi.hoisted(() => ({token: vi.fn(), session: vi.fn()}));
+const mock = vi.hoisted(() => ({token: vi.fn(), campaignKey: vi.fn(), session: vi.fn()}));
 vi.mock('./api/_lib/om-store', () => ({getOmToken: mock.token, isPlaceholderToken: (value: string) => !value}));
 vi.mock('./api/_lib/auth', () => ({requireSession: mock.session}));
+vi.mock('./api/_lib/om-campaign-key', () => ({readOmCampaignKey: mock.campaignKey}));
 
 const response = () => ({setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn()});
 const tx = (id: string, value: number | null, type = 'Payment for message', status = 'done', timestamp = '2026-12-01T22:00:00Z') => ({id, amount: value, type, status, timestamp});
@@ -16,6 +17,7 @@ describe('model metrics', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-03T13:00:00Z'));
     mock.token.mockResolvedValue('synthetic-test-key');
+    mock.campaignKey.mockResolvedValue(null);
     mock.session.mockResolvedValue({role: 'owner'});
   });
   afterEach(() => {vi.clearAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
@@ -105,6 +107,34 @@ describe('model metrics', () => {
     expect(payload.mass).toMatchObject({partial:true, rows:[],error:expect.stringContaining('mass_messages.view')});
     expect(payload.first).toMatchObject({partial:true, rows:[],error:expect.stringContaining('и доступ ключа')});
     expect(JSON.stringify(payload)).not.toContain('Untrusted details');
+  });
+
+  it('uses the dedicated key only for campaigns and reloads the report after key rotation', async () => {
+    mock.token.mockResolvedValue('primary-for-key-separation');
+    mock.campaignKey.mockResolvedValue('campaign-one');
+    const fetches = vi.fn(async (url: string, init?: RequestInit) => {
+      const {pathname} = new URL(url);
+      if (pathname === '/api/v0/accounts') return Response.json({accounts:[{id:5, platform_account_id:'927', platform:'onlyfans'}]});
+      if (pathname.endsWith('/overview-metrics')) return Response.json({earnings_type:'net', total_revenue:125});
+      return Response.json({items:[], has_more:false});
+    });
+    vi.stubGlobal('fetch', fetches);
+    const res = response();
+    const req = {method:'GET', query:{resource:'model-campaigns', days:'7', account:'5'}};
+    await handler(req, res);
+    expect(res.status).toHaveBeenLastCalledWith(200);
+    const firstCallCount = fetches.mock.calls.length;
+    await handler(req, res);
+    expect(fetches).toHaveBeenCalledTimes(firstCallCount);
+    mock.campaignKey.mockResolvedValue('campaign-two');
+    await handler(req, res);
+    await handler({method:'GET', query:{resource:'model-metrics', days:'7'}}, res);
+    expect(res.status).toHaveBeenLastCalledWith(200);
+    const requests = fetches.mock.calls.map(([url, init]) => [new URL(url).pathname, new Headers(init?.headers).get('x-om-auth-token')] as const);
+    expect(requests.filter(([path]) => path.includes('mass-message')).map(([, token]) => token))
+      .toEqual(['campaign-one', 'campaign-one', 'campaign-two', 'campaign-two']);
+    expect(requests.filter(([path]) => path === '/api/v0/accounts' || path.endsWith('/overview-metrics')).map(([, token]) => token))
+      .toEqual(Array(3).fill('primary-for-key-separation'));
   });
 
   it('loads account totals with net and subscription settings, and reads only token-visible account transactions', async () => {
