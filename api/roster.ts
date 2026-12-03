@@ -1,6 +1,8 @@
 import { json, readBody, requireSession } from './_lib/auth.js';
 import { deliverRoster, escapeHtml, latestDelivery, rosterDb, safeEqual, savedState, scheduledSlot, snapshotHash, telegram } from './_lib/roster-delivery.js';
 import { renderRoster } from './_lib/roster-render.js';
+import {readRosterHistory} from './_lib/roster-history.js';
+import {rosterSnapshot} from '../rosterSnapshot.js';
 
 export default async function handler(req:any,res:any) {
   const query=new URL(req.url || '/', 'https://dashboard.invalid').searchParams;
@@ -23,6 +25,7 @@ export default async function handler(req:any,res:any) {
     }
     const user=await requireSession(req,res,action==='config' || action==='preview');
     if(!user) return;
+    if(action==='history' && req.method==='GET') return readRosterHistory(req,res);
     if(action==='preview' && req.method==='GET') {
       const state=await savedState(await rosterDb());
       const image=renderRoster(state,query.get('periodId') || state.selectedPeriodId);
@@ -30,10 +33,13 @@ export default async function handler(req:any,res:any) {
       return res.status(200).send(image);
     }
     if(action==='status' && req.method==='GET') {
-      const db=await rosterDb(),row=await latestDelivery(db);
+      const periodId=query.get('periodId');
+      if(periodId && !/^[\w:-]{1,150}$/.test(periodId)) return json(res,400,{error:'Некорректный период'});
+      const db=await rosterDb(),row=await latestDelivery(db,periodId || undefined);
       let stale=false;
-      if(row) {const state=await savedState(db);stale=!state.accountingPeriods.some(p=>p.id===row.period_id) || row.snapshot_hash!==snapshotHash(state,row.period_id);}
-      return json(res,200,{success:true,rosterState:row?{status:stale?'stale':row.status,needsFix:!stale && row.status==='needs_fix',confirmedBy:row.status==='ok'?row.actor:undefined,rejectedBy:row.status==='needs_fix'?row.actor:undefined,createdAt:row.created_at}:null});
+      let savedSnapshot:string|undefined;
+      if(row) {const state=await savedState(db);const exists=state.accountingPeriods.some(p=>p.id===row.period_id);stale=!exists || row.snapshot_hash!==snapshotHash(state,row.period_id);if(exists)savedSnapshot=JSON.stringify(rosterSnapshot(state,row.period_id));}
+      return json(res,200,{success:true,rosterState:row?{status:row.status,stale,needsFix:row.status==='needs_fix',actor:row.actor,createdAt:row.created_at,updatedAt:row.updated_at,periodId:row.period_id,source:row.request_key.startsWith('scheduled:')?'scheduled':'manual',savedSnapshot}:null});
     }
     if(action==='send' && req.method==='POST') {
       const body=readBody(req);
