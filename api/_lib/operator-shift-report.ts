@@ -1,12 +1,13 @@
 import { getOmToken, isPlaceholderToken } from './om-store.js';
 import { getShiftRangeForDate } from './shifts.js';
-import { aggregateShiftOperators, type MetricIdentity, type OperatorShiftReport } from '../../operatorShiftMetrics.js';
+import { aggregateShiftOperators, attachModelMetrics, type MetricIdentity, type OperatorShiftReport } from '../../operatorShiftMetrics.js';
 import type { RawMetric } from '../../shiftAnalysis.js';
 
 const base = 'https://omapi.onlymonster.ai/api/v0';
 const reports = new Map<string, { expires: number; report: OperatorShiftReport }>();
 const flights = new Map<string, Promise<OperatorShiftReport>>();
 let identities: { token: string; expires: number; members: MetricIdentity[]; accounts: MetricIdentity[]; warnings: string[] } | undefined;
+const identityFlights = new Map<string, ReturnType<typeof loadIdentities>>();
 export function validShiftSelection(date: unknown, shift: unknown): boolean {
   return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date && /^[1-4]$/.test(String(shift));
@@ -30,13 +31,24 @@ const avatar = (row: RawMetric) => {
 };
 async function getIdentities(token: string) {
   if (identities?.token === token && identities.expires > Date.now()) return identities;
+  const pending = identityFlights.get(token);
+  if (pending) return pending;
+  const request = loadIdentities(token);
+  identityFlights.set(token, request);
+  try { return await request; } finally { identityFlights.delete(token); }
+}
+
+async function loadIdentities(token: string) {
   const warnings: string[] = [];
+  const deadline = Date.now() + 15000;
   const [members, accounts] = await Promise.all([
     (async () => {
       const members: MetricIdentity[] = [];
       try {
         for (let page = 0; page < 10; page++) {
-          const rows = arrayBody(await get(`members?limit=50&offset=${page * 50}`, token, 5000), ['members','users','items','data']);
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) throw new Error('Время загрузки имён истекло.');
+          const rows = arrayBody(await get(`members?limit=50&offset=${page * 50}`, token, Math.min(5000, remaining)), ['members','users','items','data']);
           members.push(...rows.map(row => ({ id: String(row.id ?? row.user_id ?? row.member_id ?? ''), name: String(row.custom_name || row.customName || row.custom_title || row.name || row.username || row.display_name || ''), avatar: avatar(row) })).filter(row => row.id));
           if (rows.length < 50) return members;
         }
@@ -55,15 +67,15 @@ async function getIdentities(token: string) {
   return identities;
 }
 
-export async function loadOperatorShiftReport(date: string, shift: number, now = new Date()): Promise<OperatorShiftReport> {
+export async function loadOperatorShiftReport(date: string, shift: number, now = new Date(), providedToken?: string): Promise<OperatorShiftReport> {
   if (!validShiftSelection(date, shift)) throw new Error('Укажите корректные дату и смену.');
   const range = getShiftRangeForDate(date, shift as 1|2|3|4);
   const complete = Date.parse(range.end) <= now.getTime();
   const empty: OperatorShiftReport = {success:true,date,shiftIndex:shift,generatedAt:now.toISOString(),range,complete,partial:false,warnings:[],operators:[],accounts:[]};
   if (Date.parse(range.start) >= now.getTime()) return {...empty,warnings:['Эта смена ещё не началась.']};
-  const token = await getOmToken();
+  const token = providedToken ?? await getOmToken();
   if (isPlaceholderToken(token)) throw new Error('OnlyMonster не подключён: API-ключ не настроен.');
-  const key = `${token}:${date}:${shift}`, cached = reports.get(key);
+  const key = `${token}:${date}:${shift}:${complete}`, cached = reports.get(key);
   if (cached && cached.expires > now.getTime()) return cached.report;
   if (flights.has(key)) return flights.get(key)!;
   const task = (async () => {
@@ -87,7 +99,9 @@ export async function loadOperatorShiftReport(date: string, shift: number, now =
       partial = true; warnings.push('Метрики загружены частично. Итоги неполные — повторите обновление.');
     }
     const {members,accounts,warnings:identityWarnings} = await metadata;
-    const report: OperatorShiftReport = {...empty,range:{...range,end},partial,warnings:[...warnings,...identityWarnings],operators:aggregateShiftOperators(rows,members),accounts};
+    const operators = aggregateShiftOperators(rows, members);
+    if (complete && !partial) attachModelMetrics(operators, rows);
+    const report: OperatorShiftReport = {...empty,range:{...range,end},partial,warnings:[...warnings,...identityWarnings],operators,accounts};
     reports.set(key,{expires:now.getTime()+30000,report});
     if(reports.size>32)reports.delete(reports.keys().next().value!);
     return report;

@@ -1,4 +1,5 @@
 import { loadOperatorShiftReport, validShiftSelection } from '../_lib/operator-shift-report.js';
+import { operatorShiftHistory } from '../_lib/operator-shift-history.js';
 import { requireSession } from '../_lib/auth.js';
 import { getOmToken, isPlaceholderToken } from '../_lib/om-store.js';
 import { 
@@ -1970,10 +1971,6 @@ async function handleOperatorDeepStats(req: any, res: any, queryParams: Record<s
 export default async function handler(req: any, res: any) {
   if (!await requireSession(req, res, false)) return;
   const method = req.method || 'GET';
-  if (method !== 'GET') {
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
-
   let queryParams: Record<string, string> = {};
   if (req.query && typeof req.query === 'object') {
     queryParams = req.query as Record<string, string>;
@@ -1989,6 +1986,15 @@ export default async function handler(req: any, res: any) {
   // Only the manually requested shift report is enabled. Legacy live/account
   // resources stay disabled even when an old client calls this endpoint.
   res.setHeader('Cache-Control', 'no-store');
+  if (queryParams.resource === 'operator-history' && (method === 'GET' || method === 'POST')) {
+    try {
+      const {status, payload} = await operatorShiftHistory(method, queryParams, req.body ?? {});
+      return sendJson(res, status, payload);
+    } catch {
+      return sendJson(res, 503, {success: false, error: 'Не удалось загрузить историю. Повторите позже.'});
+    }
+  }
+  if (method !== 'GET') return sendJson(res, 405, {error: 'Method not allowed'});
   if (queryParams.resource !== 'shift-operators') return sendJson(res, 503, {success:false,paused:true,error:'Доступна только метрика операторов по сменам.'});
   if (!validShiftSelection(queryParams.date, queryParams.shift)) return sendJson(res, 400, {success:false,error:'Укажите дату и номер смены (1–4).'});
   try {
