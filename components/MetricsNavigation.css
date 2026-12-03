@@ -1,0 +1,4 @@
+.ct-metrics-navigation { display: flex; width: fit-content; gap: 4px; padding: 4px; border: 1px solid var(--ct-line); border-radius: 12px; background: var(--ct-panel); }
+.ct-metrics-navigation a { padding: 7px 12px; border-radius: 8px; color: var(--ct-muted); font-weight: 600; font-size: 13px; }
+.ct-metrics-navigation a[aria-current=page], .ct-metrics-navigation a:hover { background: var(--ct-accent-soft); color: var(--ct-accent); }
+.ct-metrics-navigation a:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }

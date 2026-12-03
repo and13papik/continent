@@ -4,6 +4,7 @@ import { OnlyMonsterOperators, omMoney } from '../components/OnlyMonsterOperator
 import { getCurrentKyivShift, getCurrentKyivShiftIndex, getKyivDateStr, getShiftRangeForDate, SHIFTS_CONFIG } from '../api/_lib/shifts';
 import { operatorIsInactive, shiftMetricTotal, type OperatorShiftReport, type ShiftOperator } from '../operatorShiftMetrics';
 import OperatorMetricDetails from '../components/OperatorMetricDetails';
+import MetricsNavigation from '../components/MetricsNavigation';
 import './Metrics.css';
 import './OperatorShiftMetrics.css';
 
@@ -14,7 +15,7 @@ const timestamp = (value: string) => new Date(value).toLocaleString('ru-RU',{tim
 type SortKey = 'messages_count' | 'earnings' | 'reply_time_avg' | 'paid_messages_count' | 'sold_messages_count';
 const sortLabels: Record<SortKey, string> = { messages_count: 'по сообщениям', earnings: 'по доходу', reply_time_avg: 'по времени ответа', paid_messages_count: 'по отправленным PPV', sold_messages_count: 'по проданным PPV' };
 
-export default function OperatorShiftMetrics() {
+export default function OperatorShiftMetrics({modelAccess = false}: {modelAccess?: boolean}) {
   const [date,setDate]=useState(operationalDate),[shift,setShift]=useState(getCurrentKyivShiftIndex);
   const [view,setView]=useState<'cards'|'list'>('cards'),[search,setSearch]=useState(''),[sort,setSort]=useState<SortKey>('messages_count'),[ascending,setAscending]=useState(false);
   const [request,setRequest]=useState(0),[snapshot,setSnapshot]=useState<{key:string;report:OperatorShiftReport}|null>(null);
@@ -58,6 +59,7 @@ export default function OperatorShiftMetrics() {
   };
   const changeDay=(next:string)=>{if(/^\d{4}-\d{2}-\d{2}$/.test(next))setDate(next);};
   return <div className="ct-page om-workspace om-manual-metrics">
+    {modelAccess && <MetricsNavigation />}
     <header className="ct-page-heading"><div><h1>Метрика операторов</h1><p className="om-muted">OnlyMonster · отчёт по выбранной смене · время Киева</p></div><button className="ct-button ct-button-primary" disabled={loading} onClick={()=>setRequest(n=>n+1)}><RefreshCw size={15}/>{loading?'Загрузка…':'Обновить'}</button></header>
     <section className="om-metric-selection" aria-label="Выбор смены">
       <div className="om-section-heading"><div className="om-actions"><div className="om-segment"><button aria-pressed={date===operationalDate()} onClick={()=>changeDay(operationalDate())}>Сегодня</button><button aria-pressed={date===dayBefore(operationalDate())} onClick={()=>changeDay(dayBefore(operationalDate()))}>Вчера</button></div><label>Дата начала смены<input aria-label="Дата метрик" type="date" max={getKyivDateStr()} value={date} onChange={e=>changeDay(e.target.value)}/></label></div><span className="om-muted">Обновление вручную</span></div>

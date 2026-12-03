@@ -1,0 +1,58 @@
+.ct-model-metrics { display: grid; min-width: 0; gap: 16px; }
+.ct-mm-panel { min-width: 0; overflow: hidden; border: 1px solid var(--ct-line); border-radius: 17px; background: var(--ct-panel); }
+.ct-mm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 15px; }
+.ct-mm-toolbar p { flex: 1; color: var(--ct-muted); font-size: 13px; }
+.ct-mm-period { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--ct-line); border-radius: 9px; }
+.ct-mm-period button { padding: 6px 10px; white-space: nowrap; border-radius: 6px; color: var(--ct-muted); font-size: 13px; }
+.ct-mm-period button[aria-pressed=true] { background: var(--ct-accent-soft); color: var(--ct-accent); font-weight: 650; }
+.ct-mm-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 9px; padding: 15px 17px; }
+.ct-mm-heading :is(h2,h3), .ct-mm-model-title h2 { font-size: 16px; font-weight: 650; }
+.ct-mm-heading p, .ct-mm-model-title p { margin-top: 3px; color: var(--ct-muted); font-size: 12px; }
+.ct-mm-scroll { overflow-x: auto; }
+.ct-mm-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ct-mm-portfolio, .ct-mm-price-table { min-width: 570px; }
+.ct-mm-table :is(th,td) { text-align: right; padding: 8px 13px; border-top: 1px solid var(--ct-line); }
+.ct-mm-table :is(th,td):first-child { text-align: left; padding-left: 17px; }
+.ct-mm-table td { white-space: nowrap; }
+.ct-mm-table thead th { background: var(--ct-soft); color: var(--ct-muted); font-weight: 600; }
+.ct-mm-table tbody th { font-weight: 600; }
+.ct-mm-portfolio tr[data-selected=true] { background: var(--ct-accent-soft); }
+.ct-mm-model { display: inline-flex; gap: 8px; align-items: center; text-align: left; padding: 3px 4px 3px 0; border-radius: 6px; }
+.ct-mm-model:hover span:last-child { color: var(--ct-accent); }
+.ct-mm-avatar { position: relative; display: grid; place-items: center; width: 30px; height: 30px; flex: none; overflow: hidden; border-radius: 10px; color: var(--ct-accent); background: var(--ct-accent-soft); }
+.ct-mm-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ct-mm-change { display: inline-block; padding: 3px 6px; border-radius: 6px; background: var(--ct-soft); color: var(--ct-muted); white-space: nowrap; font-size: 11px; }
+.ct-mm-change[data-color=up] { background: var(--ct-green-bg); color: var(--ct-green); }
+.ct-mm-change[data-color=down] { background: var(--ct-rose-bg); color: var(--ct-rose); }
+.ct-mm-detail { display: grid; gap: 12px; min-width: 0; }
+.ct-mm-model-title { display: flex; align-items: center; gap: 9px; padding: 5px 2px; }
+.ct-mm-model-title .ct-mm-avatar { width: 35px; height: 35px; }
+.ct-mm-detail-grid { display: grid; align-items: start; gap: 12px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.ct-mm-signals { display: grid; gap: 7px; padding: 0 15px 15px; }
+.ct-mm-signals li { display: flex; align-items: start; gap: 8px; border-radius: 9px; padding: 10px; color: var(--ct-gold); background: var(--ct-gold-bg); font-size: 12px; }
+.ct-mm-signals li[data-positive=true] { color: var(--ct-green); background: var(--ct-green-bg); }
+.ct-mm-signals svg { flex: none; }
+.ct-mm-signals p { margin-top: 3px; color: var(--ct-text); }
+.ct-mm-notice { margin: 0 14px 12px; padding: 10px 12px; border-radius: 8px; background: var(--ct-gold-bg); color: var(--ct-gold); font-size: 12px; }
+.ct-model-metrics > .ct-mm-notice, .ct-mm-detail > .ct-mm-notice { margin: 0; }
+.ct-mm-note { padding: 10px 17px 14px; color: var(--ct-muted); font-size: 12px; }
+.ct-mm-placeholder { padding: 22px 17px; border-radius: 12px; background: var(--ct-soft); color: var(--ct-muted); font-size: 13px; }
+.ct-mm-price-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 16px 12px; }
+.ct-mm-price-summary > div { display: grid; gap: 4px; padding: 10px 12px; border-radius: 9px; background: var(--ct-accent-soft); }
+.ct-mm-price-summary span { color: var(--ct-muted); font-size: 11px; }
+.ct-mm-price-summary strong { color: var(--ct-accent); font-size: 15px; }
+.ct-mm-price-view { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 10px; font-size: 11px; color: var(--ct-muted); }
+.ct-mm-chart-panel { padding: 14px 17px; border-top: 1px solid var(--ct-line); }
+.ct-mm-chart-panel header, .ct-mm-chart-labels { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ct-mm-chart-panel h4 { font-size: 13px; font-weight: 650; }
+.ct-mm-chart-panel label { font-size: 11px; color: var(--ct-muted); }
+.ct-mm-chart-panel select { background: var(--ct-soft); padding: 4px 6px; border-radius: 5px; }
+.ct-mm-chart { display: flex; gap: 3px; height: 112px; margin-top: 8px; border-bottom: 1px solid var(--ct-line); }
+.ct-mm-chart button { flex: 1; min-width: 0; position: relative; }
+.ct-mm-chart button:hover, .ct-mm-chart button[aria-pressed=true] { background: var(--ct-accent-soft); }
+.ct-mm-chart i { position: absolute; inset: auto 0 0; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--ct-accent) 72%, var(--ct-panel)); }
+.ct-mm-chart-labels { margin-top: 5px; color: var(--ct-muted); font-size: 11px; }
+.ct-mm-chart-labels strong { color: var(--ct-text); }
+.ct-model-metrics :is(button,select):focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 2px; }
+@media(max-width: 960px) { .ct-mm-detail-grid { grid-template-columns: minmax(0,1fr); } }
+@media(max-width: 620px) { .ct-mm-toolbar p { flex-basis: calc(100% - 135px); } .ct-mm-table :is(th,td) { padding-inline: 8px; } .ct-mm-table :is(th,td):first-child { padding-left: 12px; } }
