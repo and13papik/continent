@@ -111,6 +111,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const [workDate, setWorkDate] = useState(kyivDate());
   const [internshipError, setInternshipError] = useState('');
   const operatorWorkingDays = useMemo(() => Object.fromEntries(state.operators.map(op => [op, internshipDays(state, op).length])), [state.operatorWorkDays, state.operators]);
+  const internshipLabel = (operator: string) => state.operatorInternships?.some(r => r.operator === operator) || (operatorWorkingDays[operator] || 0) > 0 ? `Стажёр · ${operatorWorkingDays[operator] || 0}/7` : 'Проверить стажировку';
   const setInternship = (operator: string, active: boolean) => updateState(prev => ({...prev,
     operatorInternships: [...(prev.operatorInternships || []).filter(r => r.operator !== operator), {id:`internship:${operator}`,operator,active,updatedAt:new Date().toISOString()}]
   }));
@@ -677,7 +678,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           const days = assignment ? operatorWorkingDays[assignment.operator] || 0 : 0;
           const trainee = assignment && !gap && (legacy || isRosterTrainee(state, assignment.operator));
           return <td key={shift.type}><button className={`ct-roster-cell ${gap || legacy ? 'is-gap' : assignment ? 'is-assigned' : 'is-empty'}`} aria-label={`${model}, ${shift.label}: ${legacy ? 'Выбрать имя' : gap ? 'Нет оператора' : assignment?.operator || 'Назначить оператора'}`} onClick={() => {setShowSwapList(false);setOperatorSearch('');setEditingCell({model,shift:shift.type});}}>
-            {assignment ? <><strong>{gap ? <><ICONS.Penalty size={14} />Нет оператора</> : legacy ? 'Выбрать имя' : assignment.operator}</strong><span className="ct-roster-cell-meta">{trainee && <span className="ct-roster-tag is-trainee"><ICONS.Internship size={12} />Стажёр · {days}/7</span>}{!gap && assessmentBadge(assignment.operator, model)}{!gap && assignment.models.length > 1 && <span className="ct-roster-linked" title={assignment.models.join(', ')}><ICONS.Layers size={11} />{assignment.models.length}</span>}</span></> : <><ICONS.Plus size={16} /><span>Назначить</span></>}
+            {assignment ? <><strong>{gap ? <><ICONS.Penalty size={14} />Нет оператора</> : legacy ? 'Выбрать имя' : assignment.operator}</strong><span className="ct-roster-cell-meta">{trainee && <span className="ct-roster-tag is-trainee"><ICONS.Internship size={12} />{internshipLabel(assignment.operator)}</span>}{!gap && assessmentBadge(assignment.operator, model)}{!gap && assignment.models.length > 1 && <span className="ct-roster-linked" title={assignment.models.join(', ')}><ICONS.Layers size={11} />{assignment.models.length}</span>}</span></> : <><ICONS.Plus size={16} /><span>Назначить</span></>}
           </button></td>;
         })}
       </tr>;
@@ -726,7 +727,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
             const days = operatorWorkingDays[op] || 0;
             const assignment = rosterEntries.find(e => e.shift === editingCell.shift && e.operator === op);
             const otherModels = assignment?.models.filter(m => m !== editingCell.model) || [];
-            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">Стажёр · {days}/7</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
+            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">{internshipLabel(op)}</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
           })}
           {!operators.some(op => op !== 'ДЫРКА' && op.toLocaleLowerCase().includes(operatorSearch.trim().toLocaleLowerCase())) && <p className="ct-roster-empty-search">Операторы не найдены</p>}
         </div>
@@ -737,6 +738,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
       <p className="ct-roster-dialog-subtitle">{assessmentTarget.operator} · {assessmentTarget.modelName || 'Общий статус'}</p>
       { !['ДЫРКА','СТАЖЕР'].includes(assessmentTarget.operator) && <section className="ct-roster-internship">
         <label><input type="checkbox" checked={isRosterTrainee(state, assessmentTarget.operator)} onChange={e => setInternship(assessmentTarget.operator, e.target.checked)} /> Проходит стажировку</label>
+        {!state.operatorInternships?.some(r => r.operator === assessmentTarget.operator) && isRosterTrainee(state,assessmentTarget.operator) && !(operatorWorkingDays[assessmentTarget.operator] || 0) && <p>Старая отметка стажёра требует проверки. Рабочие дни раньше отдельно не подтверждались — это не означает, что оператор не работал.</p>}
         <p>Подтверждено рабочих дней: <strong>{operatorWorkingDays[assessmentTarget.operator] || 0}/7</strong>. Доходы не считаются подтверждением выхода.</p>
         {isRosterTrainee(state, assessmentTarget.operator) && <><div className="ct-roster-actions"><input aria-label="Дата отработанного дня" type="date" value={workDate} max={kyivDate()} onChange={e => setWorkDate(e.target.value)} /><button className="ct-button" disabled={internshipDays(state,assessmentTarget.operator).includes(workDate)} onClick={() => markWorkDay(assessmentTarget.operator)}>Подтвердить день</button></div>
         {(operatorWorkingDays[assessmentTarget.operator] || 0) >= 7 && <button className="ct-button" onClick={() => setInternship(assessmentTarget.operator,false)}>Завершить стажировку</button>}</>}

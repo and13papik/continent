@@ -18,6 +18,6 @@ export function rosterSnapshot(state: AppState, periodId: string) {
     const entry = entries.find(r => r.shift === shift.type && r.models.includes(model));
     const operator = entry?.operator || '';
     const assessment = assessments.find(a => a.operator === operator && a.modelName === model) || assessments.find(a => a.operator === operator && !a.modelName);
-    return {operator, status:assessment?.status || 'none', trainee:isRosterTrainee({...state,selectedPeriodId:periodId},operator), days:internshipDays(state,operator).length};
+    return {operator, status:assessment?.status || 'none', trainee:isRosterTrainee({...state,selectedPeriodId:periodId},operator), internshipConfirmed:!!state.operatorInternships?.some(r=>r.operator===operator) || internshipDays(state,operator).length>0, days:internshipDays(state,operator).length};
   })}))};
 }
