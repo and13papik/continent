@@ -34,6 +34,12 @@ async function getRawBody(req: any): Promise<string> {
 }
 
 export default async function handler(req: any, res: any) {
+  // Only manual operator shift reports are enabled. Acknowledge old deliveries
+  // without reading payloads or writing events; do not restart real-time ingest.
+  return sendJson(res, 200, { success: true, paused: true });
+}
+
+export async function receiveWebhookWhenEnabled(req: any, res: any) {
   if (req.method !== 'POST') {
     return sendJson(res, 405, { success: false, error: 'Method not allowed' });
   }

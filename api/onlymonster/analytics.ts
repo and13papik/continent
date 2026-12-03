@@ -1,3 +1,4 @@
+import { loadOperatorShiftReport, validShiftSelection } from '../_lib/operator-shift-report.js';
 import { requireSession } from '../_lib/auth.js';
 import { getOmToken, isPlaceholderToken } from '../_lib/om-store.js';
 import { 
@@ -1985,30 +1986,15 @@ export default async function handler(req: any, res: any) {
     } catch (e) {}
   }
 
-  let resource = (queryParams.resource || '').toLowerCase().trim();
-
-  if (!resource) {
-    if (queryParams.accounts) resource = 'earnings';
-    else if ((queryParams.user_id || queryParams.userId) && (queryParams.creator_id || queryParams.creatorId)) resource = 'operator-model-breakdown';
-    else if (queryParams.account_id || queryParams.accountId) resource = 'account-detail';
-    else if (queryParams.scope) resource = 'shift-comparison';
-    else resource = 'shift-operators';
-  }
-
-  switch (resource) {
-    case 'earnings':
-      return handleEarnings(req, res, queryParams);
-    case 'shift-operators':
-      return handleShiftOperators(req, res, queryParams);
-    case 'shift-comparison':
-      return handleShiftComparison(req, res, queryParams);
-    case 'operator-model-breakdown':
-      return handleOperatorModelBreakdown(req, res, queryParams);
-    case 'account-detail':
-      return handleAccountDetail(req, res, queryParams);
-    case 'operator-deep-stats':
-      return handleOperatorDeepStats(req, res, queryParams);
-    default:
-      return sendJson(res, 400, { success: false, error: `Unknown resource '${resource}'` });
+  // Only the manually requested shift report is enabled. Legacy live/account
+  // resources stay disabled even when an old client calls this endpoint.
+  res.setHeader('Cache-Control', 'no-store');
+  if (queryParams.resource !== 'shift-operators') return sendJson(res, 503, {success:false,paused:true,error:'Доступна только метрика операторов по сменам.'});
+  if (!validShiftSelection(queryParams.date, queryParams.shift)) return sendJson(res, 400, {success:false,error:'Укажите дату и номер смены (1–4).'});
+  try {
+    return sendJson(res, 200, await loadOperatorShiftReport(queryParams.date, Number(queryParams.shift)));
+  } catch (error) {
+    const message = error instanceof Error && !['TimeoutError', 'AbortError'].includes(error.name) ? error.message : 'OnlyMonster не ответил вовремя. Повторите обновление.';
+    return sendJson(res, 502, {success:false,error:message});
   }
 }
