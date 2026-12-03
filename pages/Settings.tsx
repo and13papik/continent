@@ -1,3 +1,5 @@
+import { useLocation } from 'react-router-dom';
+import MonthlyPlans from '../components/MonthlyPlans';
 import { cloudFetch } from '../cloudTransport';
 import { periodValidationError, startNextPeriod } from '../accountingPeriods';
 import { reopenPeriod } from '../closedPeriods';
@@ -46,7 +48,12 @@ const Settings: React.FC<SettingsProps> = ({ state, updateState, userRole }) => 
   const [editModel, setEditModel] = useState<{ old: string; current: string } | null>(null);
   const [editPeriod, setEditPeriod] = useState<{ id: string; label: string } | null>(null);
 
+  const location = useLocation();
   const activePeriodId = state.selectedPeriodId;
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('section') === 'monthly-plans') document.getElementById('monthly-plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else document.getElementById('month-setup-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [location.search, activePeriodId]);
   const activePeriod = state.accountingPeriods.find(p => p.id === activePeriodId);
   const sortedPeriods = [...state.accountingPeriods].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime());
   const isLatestPeriod = sortedPeriods[sortedPeriods.length - 1]?.id === activePeriodId;
@@ -1291,39 +1298,7 @@ const Settings: React.FC<SettingsProps> = ({ state, updateState, userRole }) => 
           </div>
         </div>
 
-        <div className="p-6 rounded-[24px] border border-slate-700/70 bg-gradient-to-br from-[#192138] to-[#121627] shadow-xl space-y-6">
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
-            <ICONS.Income size={18} className="text-emerald-400" /> Месячные планы ({activePeriod?.label})
-          </h2>
-          <p className="text-[9px] text-slate-400 italic">Установите цель на месяц. Система будет автоматически рассчитывать ежедневные цели в Total Table.</p>
-          <div className="space-y-3 max-h-[400px] overflow-y-auto">
-             {currentModels.map(m => (
-               <div key={m} className="flex justify-between items-center p-3 bg-slate-800/80 border border-slate-700/60 rounded-xl group hover:border-slate-600 transition-all">
-                 <span className="text-sm font-bold text-slate-100">{m}</span>
-                 <div className="flex items-center gap-2">
-                    <input 
-                      type="number" 
-                      className="w-24 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm text-white text-right outline-none focus:border-emerald-400"
-                      placeholder="0"
-                      value={currentPlans[m] || ''}
-                      onChange={e => {
-                        const val = parseFloat(e.target.value) || 0;
-                        if (updateState(p => ({
-                          ...p,
-                          accountingPeriods: p.accountingPeriods.map(ap => ap.id === p.selectedPeriodId ? {
-                            ...ap,
-                            modelMonthlyPlans: { ...(ap.modelMonthlyPlans || {}), [m]: val },
-                            updatedAt: new Date().toISOString()
-                          } : ap)
-                        })) === false) return;
-                      }}
-                    />
-                    <span className="text-xs text-slate-400">$</span>
-                 </div>
-               </div>
-             ))}
-          </div>
-        </div>
+        <MonthlyPlans state={state} updateState={updateState} />
 
         {/* Инструмент полной очистки данных модели */}
         <div className="p-6 rounded-[24px] border border-rose-500/40 bg-gradient-to-br from-[#1d1f33] to-[#141627] shadow-xl space-y-5 md:col-span-2 border-l-4 border-l-rose-500">

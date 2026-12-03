@@ -4,7 +4,9 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import html2canvas from 'html2canvas';
 import { AppState, DailyTotalEntry, ShiftData } from '../types';
 import { ICONS } from '../constants';
-import { findPeriodIdByDate } from '../store';
+import { dateInPeriod, dynamicShiftGoal, ensurePlannedTableRows, periodPlans, tableDateForPeriod } from '../monthSetup';
+import { monthKey } from '../accountingPeriods';
+import { Link } from 'react-router-dom';
 import { Moon, Sunrise, Sun, Sunset } from 'lucide-react';
 import './TotalTable.css';
 
@@ -29,142 +31,37 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
   const tableRef = useRef<HTMLDivElement>(null);
   const [isSending, setIsSending] = useState<string | null>(null);
 
-  // Хелпер для получения учетной даты (смена в 03:00 по Киеву)
-  const getAccountingDate = () => {
-    const now = new Date();
-    const kyivTime = new Date(now.toLocaleString("en-US", { timeZone: "Europe/Kiev" }));
-    if (kyivTime.getHours() < 3) {
-      kyivTime.setDate(kyivTime.getDate() - 1);
-    }
-    const y = kyivTime.getFullYear();
-    const m = String(kyivTime.getMonth() + 1).padStart(2, '0');
-    const d = String(kyivTime.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
-
-  const [selectedDate, setSelectedDate] = useState(getAccountingDate());
-
   const activePeriodId = state.selectedPeriodId;
-  const activePeriod = state.accountingPeriods.find(p => p.id === activePeriodId);
-  const currentModels = activePeriod?.models || state.models;
-  const currentGoals = activePeriod?.modelDefaultGoals || state.modelDefaultGoals || {};
-  const currentPlans = activePeriod?.modelMonthlyPlans || state.modelMonthlyPlans || {};
-  const inactiveModelsSet = new Set((state.inactiveModels || []).map(m => m.trim()));
-
+  const activePeriod = state.accountingPeriods.find(p => p.id === activePeriodId)!;
+  const [dateChoice, setDateChoice] = useState<{ periodId: string; date: string } | null>(null);
+  // Derive synchronously: the old month's date must never create rows in a new month.
+  const selectedDate = dateChoice?.periodId === activePeriodId && dateInPeriod(activePeriod, dateChoice.date)
+    ? dateChoice.date : tableDateForPeriod(activePeriod);
+  const setSelectedDate = (date: string) => {
+    if (dateInPeriod(activePeriod, date)) setDateChoice({ periodId: activePeriodId, date });
+  };
+  const currentModels = activePeriod.models || state.models;
+  const currentGoals = activePeriod.modelDefaultGoals || state.modelDefaultGoals || {};
+  const currentPlans = periodPlans(state, activePeriod);
+  const monthStart = `${monthKey(activePeriod)}-01`;
+  const monthEnd = new Date(Date.UTC(new Date(monthStart).getUTCFullYear(), new Date(monthStart).getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
   const esc = (str: string) => str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-  const getDynamicGoal = (modelName: string, dateStr: string) => {
-    const plan = currentPlans[modelName.trim()];
-    if (plan === undefined || plan === null) return null;
-
-    const date = new Date(dateStr);
-    const year = date.getUTCFullYear();
-    const month = date.getUTCMonth();
-    
-    // Количество дней в этом месяце (UTC)
-    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-    const currentDay = date.getUTCDate();
-    const remainingDays = daysInMonth - currentDay + 1;
-
-    if (remainingDays <= 0) return null;
-
-    // Сколько уже заработано в этом периоде (OnlyFans gross) ДО этой даты
-    const earnedSoFar = (state.incomeData || [])
-      .filter(r => r.model.trim() === modelName.trim() && r.periodId === activePeriodId && r.date < dateStr)
-      .reduce((sum, r) => sum + (r.onlyFans || 0), 0);
-
-    const remainingToEarn = Math.max(0, plan - earnedSoFar);
-    // Цель на одну смену (4 смены в день)
-    const shiftGoal = Math.round(remainingToEarn / (remainingDays * 4));
-    
-    return shiftGoal;
+  const getDynamicGoal = (model: string, date: string) => dynamicShiftGoal(state, activePeriod, model, date);
+  const getLastKnownGoals = (model: string, date: string) => {
+    const goal = getDynamicGoal(model, date) ?? 0;
+    return { night: goal, morning: goal, day: goal, evening: goal };
   };
-
   const entriesForDate = useMemo(() => {
-    const targetPeriodId = findPeriodIdByDate(selectedDate, state.accountingPeriods) || state.selectedPeriodId;
-    const allForDate = (state.totalTableEntries || []).filter(e => e && e.date === selectedDate && e.periodId === targetPeriodId);
-    
-    // Оставляем только те анкеты, у которых ЕСТЬ месячный план (динамические цели)
-    // И которые НЕ скрыты (inactiveModels)
-    return allForDate.filter(e => {
-      const modelName = e.modelName.trim();
-      return currentPlans[modelName] !== undefined && currentPlans[modelName] !== null && !inactiveModelsSet.has(modelName);
-    });
-  }, [state.totalTableEntries, selectedDate, state.accountingPeriods, state.selectedPeriodId, currentPlans, state.inactiveModels]);
-
-  const getLastKnownGoals = (modelName: string, dateStr: string) => {
-    // Пытаемся рассчитать динамическую цель
-    const dynamicGoal = getDynamicGoal(modelName, dateStr);
-    
-    // Если есть динамическая цель - используем её, иначе 0 (как просил пользователь - оставить только динамические)
-    const goalVal = dynamicGoal !== null ? dynamicGoal : 0;
-    
-    return {
-      night: goalVal,
-      morning: goalVal,
-      day: goalVal,
-      evening: goalVal
-    };
-  };
+    const hidden = new Set((state.inactiveModels || []).map(model => model.trim()));
+    // Retain already entered rows even if a plan is later cleared.
+    return (state.totalTableEntries || []).filter(row => row.date === selectedDate && row.periodId === activePeriodId && !hidden.has(row.modelName.trim()));
+  }, [state.totalTableEntries, selectedDate, activePeriodId, state.inactiveModels]);
 
   useEffect(() => {
-    if (selectedDate) {
-      const targetPeriodId = findPeriodIdByDate(selectedDate, state.accountingPeriods) || state.selectedPeriodId;
-      if (state.accountingPeriods.find(period => period.id === targetPeriodId)?.status === 'closed') return;
-      
-      // 1. Получаем список имен моделей, у которых есть месячный план (динамические цели)
-      // И которые НЕ скрыты на постоянной основе
-      const modelsWithPlans = Object.keys(currentPlans)
-        .map(m => m.trim())
-        .filter(m => m !== '' && !inactiveModelsSet.has(m));
-      
-      // 2. Проверяем, какие модели УЖЕ есть в таблице за это число
-      const existingModelNames = new Set(entriesForDate.map(e => e.modelName.trim()));
-      
-      // 3. Проверяем, какие модели были УДАЛЕНЫ за это число
-      const deletedIdsSet = new Set(state.deletedIds || []);
-      
-      const newEntries: DailyTotalEntry[] = [];
-      
-      modelsWithPlans.forEach((modelName) => {
-        if (existingModelNames.has(modelName)) return;
-        
-        // Детерминированный ID для авто-генерации
-        const deterministicId = `entry-${selectedDate}-${modelName.replace(/\s+/g, '-').toLowerCase()}`;
-        
-        // Если этот ID был удален - не добавляем его снова
-        if (deletedIdsSet.has(deterministicId)) return;
-        
-        const goals = getLastKnownGoals(modelName, selectedDate);
-        newEntries.push({
-          id: deterministicId,
-          date: selectedDate,
-          modelName: modelName,
-          periodId: targetPeriodId,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          night: { balance: undefined as any, goal: goals.night },
-          morning: { balance: undefined as any, goal: goals.morning },
-          day: { balance: undefined as any, goal: goals.day },
-          evening: { balance: undefined as any, goal: goals.evening }
-        });
-      });
-      
-      if (newEntries.length > 0) {
-        if (updateState(prev => {
-          const existingIds = new Set((prev.totalTableEntries || []).map(e => e.id));
-          const filteredNew = newEntries.filter(ne => !existingIds.has(ne.id));
-          
-          if (filteredNew.length === 0) return prev;
-          
-          return { 
-            ...prev, 
-            totalTableEntries: [...(prev.totalTableEntries || []), ...filteredNew] 
-          };
-        }) === false) return;
-      }
+    if (ensurePlannedTableRows(state, activePeriodId, selectedDate) !== state) {
+      updateState(prev => ensurePlannedTableRows(prev, activePeriodId, selectedDate));
     }
-  }, [selectedDate, currentPlans, entriesForDate.length, state.deletedIds, state.inactiveModels, state.accountingPeriods, state.selectedPeriodId, updateState]);
+  }, [state, activePeriodId, selectedDate, updateState]);
 
   const handleUpdate = (entryId: string, shift: keyof DailyTotalEntry, field: keyof ShiftData, value: string) => {
     const val = value === '' ? undefined : parseFloat(value);
@@ -203,7 +100,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (!confirm('Применить текущие цели из этой таблицы КО ВСЕМ дням (существующим и будущим)?')) return;
     
     if (updateState(prev => {
-      const currentDateEntries = (prev.totalTableEntries || []).filter(e => e.date === selectedDate);
+      const currentDateEntries = (prev.totalTableEntries || []).filter(e => e.periodId === activePeriodId && e.date === selectedDate);
       const newDefaults: Record<string, any> = { ...currentGoals };
       
       currentDateEntries.forEach(e => {
@@ -218,7 +115,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
       // Также обновляем цели во ВСЕХ существующих записях таблицы
       const updatedTotalEntries = (prev.totalTableEntries || []).map(e => {
         const def = newDefaults[e.modelName];
-        if (!def) return e;
+        if (!def || e.periodId !== activePeriodId) return e;
         return {
           ...e,
           night: { ...e.night, goal: def.night },
@@ -244,7 +141,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (updateState(prev => ({
       ...prev,
       totalTableEntries: (prev.totalTableEntries || []).map(e => {
-        if (e.date !== selectedDate) return e;
+        if (e.periodId !== activePeriodId || e.date !== selectedDate) return e;
         const goals = getDynamicGoal(e.modelName, selectedDate);
         if (goals === null) return e;
         return {
@@ -297,7 +194,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     const name = prompt('Введите имя анкеты:');
     if (!name) return;
     const goals = getLastKnownGoals(name, selectedDate);
-    const targetPeriodId = findPeriodIdByDate(selectedDate, state.accountingPeriods) || state.selectedPeriodId;
+    const targetPeriodId = activePeriodId;
     const deterministicId = `entry-custom-${selectedDate}-${name.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}`;
     
     const newEntry: DailyTotalEntry = {
@@ -323,7 +220,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (updateState(prev => ({
       ...prev,
       totalTableEntries: (prev.totalTableEntries || []).map(e => 
-        (e && e.date === selectedDate) ? {
+        (e && e.periodId === activePeriodId && e.date === selectedDate) ? {
           ...e,
           updatedAt: now,
           night: { ...(e.night || {}), balance: undefined as any },
@@ -556,7 +453,8 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
   const completion = totals.overallPlan > 0 ? Math.round((totals.overallBalance / totals.overallPlan) * 100) : 0;
 
   return <div className="ct-page ct-total-page">
-    <header className="ct-page-heading"><div><h1>Total Table</h1><p>Балансы и цели по сменам · USD</p></div><div className="ct-total-actions"><label className="ct-total-date"><ICONS.Calendar size={16} /><input aria-label="Дата таблицы" type="date" value={selectedDate} onChange={e => {if(e.target.value)setSelectedDate(e.target.value);}} /></label><button className="ct-button ct-button-primary" onClick={handleAddModel}><ICONS.Plus size={15} />Добавить анкету</button></div></header>
+    <header className="ct-page-heading"><div><h1>Total Table</h1><p>Балансы и цели по сменам · USD</p></div><div className="ct-total-actions"><label className="ct-total-date"><ICONS.Calendar size={16} /><input aria-label="Дата таблицы" type="date" min={monthStart} max={monthEnd} value={selectedDate} onChange={e => {if(e.target.value)setSelectedDate(e.target.value);}} /></label><button className="ct-button ct-button-primary" onClick={handleAddModel}><ICONS.Plus size={15} />Добавить анкету</button></div></header>
+    {entriesForDate.length === 0 && <p className="ct-notice">Укажите месячные планы анкет — строки и цели появятся автоматически. <Link to="/settings?section=monthly-plans">Открыть планы</Link></p>}
     <div className="ct-total-toolbar"><div className="ct-total-actions"><button className="ct-button" onClick={handleRecalculateDynamicGoals}><ICONS.RotateCcw size={14} />Пересчитать цели</button><button className="ct-button" onClick={handleSyncGoalsToAll}><ICONS.Layers size={14} />Цели ко всем дням</button></div><button className="ct-button ct-total-clear" onClick={handleReset}><ICONS.Trash size={14} />Очистить балансы</button></div>
     <section className="ct-total-board" aria-label="Балансы смен">
       <div ref={tableRef} id="total-table-card" data-report-table-container="true" className="ct-total-capture">
