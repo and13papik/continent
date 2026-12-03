@@ -109,6 +109,21 @@ describe('model metrics', () => {
     expect(JSON.stringify(payload)).not.toContain('Untrusted details');
   });
 
+  it('starts ordinary campaign history at the selected cut-off and retries a slow page with a smaller limit', async () => {
+    const mass = {id:'mass',status:'done',created_at:'2026-11-29T04:30:00Z',message:{price_gross:15},stats:{sent_messages_count:80,viewed_messages_count:10,purchased_messages_count:3,purchased_amount_gross:45}};
+    const request = vi.fn(async (path: string) => {
+      const {pathname, searchParams} = new URL(path, 'https://example.test');
+      if (!pathname.endsWith('/mass-messages')) return {items:[], has_more:false};
+      expect(searchParams.get('to')).toBe(current.end);
+      if (searchParams.get('limit') === '25') throw new DOMException('Timed out','TimeoutError');
+      expect(searchParams.get('limit')).toBe('5');
+      return {items:[mass], has_more:false};
+    });
+    const result = await loadModelCampaigns('5', current, previous, request);
+    expect(result.mass).toMatchObject({partial:false, rows:[{price:15,current:{campaigns:1}}]});
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it('uses the dedicated key only for campaigns and reloads the report after key rotation', async () => {
     mock.token.mockResolvedValue('primary-for-key-separation');
     mock.campaignKey.mockResolvedValue('campaign-one');
