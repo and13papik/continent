@@ -23,6 +23,7 @@ const AdminTable = lazy(() => import('./pages/AdminTable'));
 const TotalTable = lazy(() => import('./pages/TotalTable'));
 const Settings = lazy(() => import('./pages/Settings'));
 const OperatorShiftMetrics = lazy(() => import('./pages/OperatorShiftMetrics'));
+const ModelMetrics = lazy(() => import('./pages/ModelMetrics'));
 // Mount only the manual shift report; legacy LIVE/AI components stay paused.
 const AdvanceRequest = lazy(() => import('./pages/AdvanceRequest'));
 
@@ -36,7 +37,7 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
   const userRole = user.role === 'owner' ? 'owner' : 'user';
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
-  const refinedPage = ['/', '/operator-payroll', '/operations', '/models', '/roster', '/total-table', '/metrics'].includes(location.pathname);
+  const refinedPage = ['/', '/operator-payroll', '/operations', '/models', '/roster', '/total-table', '/metrics', '/metrics/models'].includes(location.pathname);
   const sectionTitle: Record<string, string> = { '/': 'Обзор', '/operator-payroll': 'ЗП операторов', '/metrics': 'Метрика', '/operations': 'Операции', '/reports': 'ЗП операторов', '/models': 'Модели', '/roster': 'Состав', '/owner': 'Owners', '/owner-table': 'Core Table', '/total-table': 'Total Table', '/admin-table': 'Admin Table', '/settings': 'Настройки', '/add-income': 'Доход', '/advance-request': 'Аванс' };
   const themeToggle = <div className="ct-theme-toggle" role="group" aria-label="Цветовая тема"><button aria-pressed={theme === 'light'} onClick={() => setTheme('light')}><Sun size={15} />Светлая</button><button aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}><Moon size={15} />Тёмная</button></div>;
   const headerControls = <div className="ct-header-controls">{themeToggle}<AccountMenu user={user} /></div>;
@@ -64,7 +65,7 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
       </div>
       <div className={`ct-sidebar-footer ${menuOpen ? 'is-open' : ''}`}><SyncStatus status={cloudStatus} syncing={isSyncing} connected={!!state.syncUrl} needsReview={recoveries.length > 0} lastCheck={lastSyncTime} refresh={refreshCloudStatus} /></div>
     </nav>
-    <main className="ct-main">{location.pathname !== '/' && <div className="ct-toolbar"><p className="ct-breadcrumb">Рабочее пространство <span>/</span> <strong>{sectionTitle[location.pathname] || 'Обзор'}</strong></p>{headerControls}</div>}
+    <main className="ct-main">{location.pathname !== '/' && <div className="ct-toolbar"><p className="ct-breadcrumb">Рабочее пространство <span>/</span> <strong>{sectionTitle[location.pathname === '/metrics/models' ? '/metrics' : location.pathname] || 'Обзор'}</strong></p>{headerControls}</div>}
       {mutationError && <p role="alert" className="ct-notice">{mutationError}</p>}
       <MonthSetupGuide state={state} updateState={updateState} />
       <div className={refinedPage ? 'ct-content' : 'ct-content ct-legacy'}>
@@ -72,7 +73,8 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
         <Routes>
               <Route path="/" element={<Dashboard state={state} updateState={updateState} headerControls={headerControls} />} />
               <Route path="/operator-payroll" element={<OperatorPayroll state={state} updateState={updateState} />} />
-              <Route path="/metrics" element={<OperatorShiftMetrics />} />
+              <Route path="/metrics" element={<OperatorShiftMetrics modelAccess={userRole === 'owner'} />} />
+              <Route path="/metrics/models" element={userRole === 'owner' ? <ModelMetrics /> : <Navigate to="/metrics" replace />} />
               <Route path="/add-income" element={<AddIncome state={state} updateState={updateState} />} />
               <Route path="/advance-request" element={<AdvanceRequest state={state} updateState={updateState} />} />
               <Route path="/operations" element={<Operations state={state} updateState={updateState} />} />
