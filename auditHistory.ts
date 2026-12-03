@@ -4,6 +4,7 @@ export const AUDIT_COLLECTIONS: Record<string, string> = {
   modelBonuses: 'Бонусы моделей', paidStatuses: 'Отметки об оплате', advanceRequests: 'Заявки на аванс',
   totalTableEntries: 'Total Table', accountingPeriods: 'Периоды', admins: 'Админы и ставки',
   operatorWallets: 'Реквизиты операторов', rosterData: 'Расписание', operators: 'Список операторов',
+  operatorAssessments: 'Оценки операторов', operatorInternships: 'Статусы стажировки', operatorWorkDays: 'Подтверждённые рабочие дни',
   models: 'Список моделей', modelGroups: 'Группы моделей', priorityModels: 'Приоритетные модели',
   inactiveModels: 'Неактивные модели', modelRates: 'Ставки моделей',
   modelDefaultGoals: 'Цели смен', modelMonthlyPlans: 'Планы месяца', system: 'Система',

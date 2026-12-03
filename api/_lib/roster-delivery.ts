@@ -34,8 +34,10 @@ export async function telegram(method:string, payload:Record<string,unknown>|For
     return data.result;
   } catch { throw new Error('Telegram не подтвердил действие. Проверьте чат перед повтором.'); }
 }
-export async function latestDelivery(db:Awaited<ReturnType<typeof rosterDb>>) {
-  const {data,error}=await db.from('roster_deliveries').select('*').eq('chat_id',process.env.TELEGRAM_CHAT_ID || '').order('created_at',{ascending:false}).limit(1).maybeSingle();
+export async function latestDelivery(db:Awaited<ReturnType<typeof rosterDb>>,periodId?:string) {
+  let query=db.from('roster_deliveries').select('*').eq('chat_id',process.env.TELEGRAM_CHAT_ID || '');
+  if(periodId) query=query.eq('period_id',periodId);
+  const {data,error}=await query.order('created_at',{ascending:false}).limit(1).maybeSingle();
   if(error) throw new Error('Не удалось прочитать статус отправки');
   return data;
 }

@@ -39,6 +39,21 @@ beforeEach(async () => {
 afterEach(() => {act(() => renderer.unmount());vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe('roster assignment edits preserve unrelated history', () => {
+  it('filters complete and vacant models without changing the saved roster',async()=>{
+    act(()=>renderer.unmount());state.models=['Model','Full','Inactive'];state.accountingPeriods[0].models=state.models;
+    state.inactiveModels=['Inactive'];
+    for(const shift of ['morning','day','evening','night'] as const) state.rosterData!.push({...entry(shift,'period',['Full']),shift});
+    state.operatorAssessments=[{id:'assessment',operator:'Admin',periodId:'period',modelName:'Full',status:'replace',updatedAt:''}];
+    const before=structuredClone(state);
+    await act(async()=>{renderer=TestRenderer.create(<Harness/>,{createNodeMock:element=>element.type==='dialog'?{showModal(){},close(){}}:null});});
+    const summary=renderer.root.findByProps({'aria-label':'Обзор состава'}).findAllByType('button');
+    const visible=()=>renderer.root.findAllByType('tr').filter(n=>n.props['data-model']&&!n.props.hidden).map(n=>n.props['data-model']);
+    act(()=>summary[2].props.onClick());expect(visible()).toEqual(['Full']);
+    act(()=>summary[3].props.onClick());expect(visible()).toEqual(['Model']);
+    act(()=>summary[4].props.onClick());expect(visible()).toEqual(['Full']);
+    act(()=>summary[0].props.onClick());expect(visible()).toEqual(['Model','Full','Inactive']);
+    expect(state).toEqual(before);
+  });
   it('keeps both existing models when a third is selected', async () => {
     act(() => renderer.unmount());
     state.rosterData!.push(entry('two-models','period',['First','Second'],'Replacement'));

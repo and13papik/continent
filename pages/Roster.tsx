@@ -1,3 +1,4 @@
+import RosterHistory from '../components/RosterHistory';
 import { rosterSnapshot } from '../rosterSnapshot';
 import { assignmentConflict, confirmWorkDay, internshipDays, isRosterTrainee, kyivDate } from '../rosterRules';
 
@@ -120,47 +121,32 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
     catch (error) { setInternshipError((error as Error).message); }
   };
 
-  const [rosterNeedsFix, setRosterNeedsFix] = useState(false);
-  const [rosterStatusText, setRosterStatusText] = useState<string | null>(null);
+  const [summaryFilter, setSummaryFilter] = useState<'all'|'assigned'|'complete'|'vacant'|'replace'>('all');
+  useEffect(() => setSummaryFilter('all'), [state.selectedPeriodId]);
+  const [delivery,setDelivery] = useState<{status:string;stale?:boolean;actor?:string;createdAt:string;updatedAt?:string;source?:string;savedSnapshot?:string}|null>(null);
+  const [deliveryLoading,setDeliveryLoading] = useState(true);
+  const [deliveryError,setDeliveryError] = useState(false);
+  const rosterNeedsFix = delivery?.status === 'needs_fix';
+  const rosterStatusText = delivery?.actor ? `Состав отклонил: ${delivery.actor}` : 'Состав требует проверки';
   const sendRequestId = useRef<string | null>(null);
 
   // Poll roster status from server
   useEffect(() => {
-    let isMounted = true;
-
+    const controller = new AbortController();
+    let inFlight=false;
+    setDelivery(null);setDeliveryLoading(true);setDeliveryError(false);
     const checkStatus = async () => {
+      if(inFlight)return;inFlight=true;
       try {
-        const res = await fetch('/api/roster?action=status');
-        if (!res.ok) throw new Error('Статус недоступен');
-        const data = await res.json();
-        
-        if (isMounted && data.success) {
-          const needsFix = !!data.rosterState?.needsFix;
-          setRosterNeedsFix(needsFix);
-
-          if (needsFix) {
-            setRosterStatusText(`Требуется исправление (отклонил: ${data.rosterState?.rejectedBy || 'Админ'})`);
-          } else if (data.rosterState?.status === 'ok') {
-            setRosterStatusText(data.rosterState?.confirmedBy ? `Подтвержден (${data.rosterState.confirmedBy})` : null);
-          } else {
-            const labels: Record<string,string> = {pending_approval:'Отправлено · ожидает подтверждения',stale:'Состав изменён · требуется новый снимок',unknown:'Отправка не подтверждена · проверьте Telegram',sending:'Отправка выполняется'};
-            setRosterStatusText(labels[data.rosterState?.status] || null);
-          }
-
-
-        }
-      } catch (e) {
-        if (isMounted) setRosterStatusText('Статус Telegram недоступен');
-      }
+        const res=await fetch(`/api/roster?action=status&periodId=${encodeURIComponent(state.selectedPeriodId)}`,{signal:controller.signal,cache:'no-store'});
+        if(!res.ok)throw new Error();const data=await res.json();if(!data.success)throw new Error();
+        if(!controller.signal.aborted){setDelivery(data.rosterState || null);setDeliveryError(false);}
+      } catch {if(!controller.signal.aborted)setDeliveryError(true);}
+      finally {inFlight=false;if(!controller.signal.aborted)setDeliveryLoading(false);}
     };
-
-    checkStatus();
-    const interval = setInterval(checkStatus, 10000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, [isSendingTelegram]);
+    void checkStatus();const interval=setInterval(checkStatus,10000);
+    return()=>{controller.abort();clearInterval(interval);};
+  },[state.selectedPeriodId,isSendingTelegram]);
 
   const sendRosterToTelegram = async (isManual = false, isCorrection = false, scheduledSlot?: string) => {
     if (!rosterRef.current) {
@@ -188,7 +174,14 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
         logging: false,
         useCORS: true,
         allowTaint: false,
-        imageTimeout: 10000
+        imageTimeout: 10000,
+        onclone: (doc) => {
+          const capture=doc.querySelector<HTMLElement>('.ct-roster-capture');
+          if(!capture)return;
+          capture.querySelectorAll<HTMLElement>('[hidden]').forEach(node=>node.hidden=false);
+          capture.querySelectorAll<HTMLElement>('th').forEach(node=>{node.style.position='static';});
+          const scroll=capture.parentElement!;scroll.style.maxHeight='none';scroll.style.overflow='visible';scroll.scrollTop=0;scroll.scrollLeft=0;
+        }
       });
       
       // JPEG compressed 0.85
@@ -202,8 +195,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.error || 'Отправка не подтверждена. Проверьте Telegram.');
       sendRequestId.current = null;
-      setRosterNeedsFix(false);
-      setRosterStatusText('Отправлено на подтверждение');
+      setDelivery(null);
       if (isManual) alert('Состав успешно отправлен в Telegram!');
     } catch (error: any) {
       console.error('Error generating roster screenshot or sending to Telegram:', error);
@@ -651,6 +643,19 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const selectedAssignment = editingCell ? getAssignment(editingCell.model, editingCell.shift) : undefined;
   const closeAssignment = () => { setEditingCell(null); setShowSwapList(false); setOperatorSearch(''); setAssignmentError(''); };
   const shiftIcons = [Sunrise, Sun, Sunset, Moon, Info];
+  const filledFor=(model:string)=>SHIFTS.filter(shift=>isNamed(getAssignment(model,shift.type))).length;
+  const needsReplacement=(model:string)=>SHIFTS.some(shift=>{const entry=getAssignment(model,shift.type);return entry && getAssessment(entry.operator,model)?.status==='replace';});
+  const matchesFilter=(model:string)=>summaryFilter==='all' || (summaryFilter==='assigned'?filledFor(model)>0:summaryFilter==='replace'?needsReplacement(model):!inactiveModels.includes(model) && (summaryFilter==='complete'?filledFor(model)===4:filledFor(model)<4));
+  const visibleModels=allModels.filter(matchesFilter);
+  const replacementModels=allModels.filter(needsReplacement);
+  const filterLabels={all:'Все анкеты',assigned:'Анкеты с назначениями',complete:'Все смены заполнены',vacant:'Есть свободные смены',replace:'Нужна замена оператора'};
+  const toggleFilter=(filter:typeof summaryFilter)=>setSummaryFilter(current=>current===filter?'all':filter);
+  const deliveryChanged=!!delivery && (!!delivery.stale || (!!delivery.savedSnapshot && delivery.savedSnapshot!==JSON.stringify(rosterSnapshot(state,state.selectedPeriodId))));
+  const deliveryLabels:Record<string,string>={pending_approval:'Ожидает подтверждения',ok:'Состав подтверждён',needs_fix:'Требуется исправление',unknown:'Доставка не подтверждена',sending:'Отправка выполняется',failed:'Ошибка отправки'};
+  const deliveryLabel=deliveryError?'Статус временно недоступен':deliveryLoading?'Проверяем статус…':deliveryChanged?'Состав изменён после отправки':delivery?deliveryLabels[delivery.status] || 'Статус неизвестен':'Состав ещё не отправляли';
+  const deliveryTone=deliveryError?'error':deliveryChanged?'changed':delivery?.status==='ok'?'ok':['needs_fix','unknown','failed'].includes(delivery?.status || '')?'error':'pending';
+  const deliveryTime=(date?:string)=>date?new Date(date).toLocaleString('ru-RU',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
+
 
   const assessmentBadge = (operator: string, model?: string) => {
     const assessment = getAssessment(operator, model);
@@ -660,10 +665,10 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   };
 
   const renderModelRows = (models: string[], title: string, kind: string, icon: React.ReactNode) => !models.length ? null : <React.Fragment key={kind}>
-    <tr className={`ct-roster-group is-${kind}`}><th colSpan={5} scope="colgroup"><div>{icon}<span>{title}</span><b>{models.length}</b></div></th></tr>
+    <tr className={`ct-roster-group is-${kind}`} hidden={!models.some(matchesFilter)}><th colSpan={5} scope="colgroup"><div>{icon}<span>{title}</span><b>{models.length}</b></div></th></tr>
     {models.map(model => {
       const filled = SHIFTS.filter(shift => isNamed(getAssignment(model, shift.type))).length;
-      return <tr key={model} className="ct-roster-row" data-model={model}>
+      return <tr key={model} className="ct-roster-row" data-model={model} hidden={!matchesFilter(model)}>
         <th scope="row"><div className="ct-roster-model"><span className="ct-roster-avatar">{model.slice(0, 2).toLocaleUpperCase()}</span><div><strong>{model}</strong><small className={filled === 4 ? 'is-complete' : ''}>{kind === 'inactive' ? 'Без чаттеров' : `${filled} из 4 смен заполнено`}</small></div></div>
           <div className="ct-roster-model-actions" data-html2canvas-ignore="true">
             <button aria-label={`Приоритетная: ${model}`} title="Приоритетная анкета" aria-pressed={priorityModels.includes(model)} onClick={() => toggleModelStatus(model, 'priority')}><ICONS.Crown size={13} /></button>
@@ -690,13 +695,16 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
     {rosterNeedsFix && <div className="ct-roster-notice is-error" role="status"><ICONS.Penalty size={20} /><div><strong>Состав требует исправления</strong><span>{rosterStatusText || 'Проверьте назначения перед повторной отправкой.'}</span></div><button className="ct-button" disabled={isSendingTelegram} onClick={() => sendRosterToTelegram(true, true)}>{isSendingTelegram ? 'Отправляем…' : 'Отправить исправленный'}</button></div>}
     {syncBanner && <div className={`ct-roster-notice ${syncBanner.type === 'error' ? 'is-error' : ''}`} role="status"><Info size={18} /><span>{syncBanner.message}</span><button aria-label="Закрыть уведомление" onClick={() => setSyncBanner(null)}><ICONS.Close size={16} /></button></div>}
     <section className="ct-roster-summary" aria-label="Обзор состава">
-      <div><span><ICONS.Models size={17} />Анкеты в составе</span><strong>{allModels.length}</strong><small>{inactiveModels.filter(m => allModels.includes(m)).length} без чаттеров</small></div>
-      <div><span><ICONS.Users size={17} />Операторы на сменах</span><strong>{assignedOperators}</strong><small>Уникальные сотрудники</small></div>
-      <div><span><ICONS.ShieldCheck size={17} />Укомплектованы</span><strong>{staffedModels}<em> / {activeModels.length}</em></strong><small>Все четыре смены заняты</small></div>
-      <div className={totalSlots > filledSlots ? 'is-attention' : 'is-covered'}><span><ICONS.Clock size={17} />Свободные смены</span><strong>{totalSlots - filledSlots}</strong><small>Без учёта анкет без чаттеров</small></div>
+      <button type="button" aria-pressed={summaryFilter==='all'} onClick={()=>setSummaryFilter('all')}><span><ICONS.Models size={17}/>Анкеты в составе</span><strong>{allModels.length}</strong><small>Показать весь состав</small></button>
+      <button type="button" aria-pressed={summaryFilter==='assigned'} onClick={()=>toggleFilter('assigned')}><span><ICONS.Users size={17}/>Операторы на сменах</span><strong>{assignedOperators}</strong><small>Показать занятые анкеты</small></button>
+      <button type="button" aria-pressed={summaryFilter==='complete'} onClick={()=>toggleFilter('complete')}><span><ICONS.ShieldCheck size={17}/>Укомплектованы</span><strong>{staffedModels}<em> / {activeModels.length}</em></strong><small>Все четыре смены заняты</small></button>
+      <button type="button" className={totalSlots>filledSlots?'is-attention':'is-covered'} aria-pressed={summaryFilter==='vacant'} onClick={()=>toggleFilter('vacant')}><span><ICONS.Clock size={17}/>Свободные смены</span><strong>{totalSlots-filledSlots}</strong><small>Показать незакрытые места</small></button>
+      <button type="button" className={replacementModels.length?'is-replace':''} aria-pressed={summaryFilter==='replace'} onClick={()=>toggleFilter('replace')}><span><ICONS.Transfer size={17}/>На замену</span><strong>{replacementModels.length}</strong><small>Анкеты с отметкой «Заменить»</small></button>
     </section>
     <section className="ct-roster-board" aria-label="Расписание состава">
       <header className="ct-roster-board-heading"><div><h2>Распределение по сменам</h2><p>Нажмите на ячейку, чтобы назначить или заменить оператора</p></div><span><ICONS.Calendar size={15} />{currentPeriod?.label}</span></header>
+      {summaryFilter!=='all' && <div className="ct-roster-active-filter" role="status"><span>{filterLabels[summaryFilter]} · {visibleModels.length} из {allModels.length} анкет</span><button onClick={()=>setSummaryFilter('all')}>Показать все</button></div>}
+      {!visibleModels.length && !!allModels.length && <div className="ct-roster-empty">По этому условию анкет нет.</div>}
       <div className="ct-roster-scroll" tabIndex={0} aria-label="Таблица смен, прокручивается по горизонтали"><div className="ct-roster-capture" ref={rosterRef}>
         <table className="ct-roster-table"><caption className="sr-only">Состав на {currentPeriod?.label}</caption><colgroup><col className="ct-roster-model-col" />{SHIFTS.map(shift => <col key={shift.type} />)}</colgroup><thead><tr><th scope="col"><span>Анкета</span><small>4 смены · время Киева</small></th>{SHIFTS.map((shift,index) => {const ShiftIcon=shiftIcons[index];return <th key={shift.type} scope="col"><div className={`ct-roster-shift is-${shift.type}`}><ShiftIcon size={18} /><span>{shift.label}<small>{shift.time.replace(' - ', '–')}</small></span></div></th>;})}</tr></thead><tbody>
           {renderModelRows(groupedModels.priority,'Приоритетные анкеты','priority',<ICONS.Crown size={14} />)}
@@ -709,8 +717,19 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
     </section>
     <section className="ct-roster-bottom">
       <div className="ct-roster-replacements"><header><h2><ICONS.Transfer size={17} />На замену <b>{replacements.length}</b></h2></header>{!replacements.length ? <p className="ct-roster-all-good"><ICONS.Check size={16} />Нет операторов с отметкой «Заменить»</p> : <div className="ct-roster-replacement-list">{replacements.map(asmt => <button key={asmt.id} onClick={() => setAssessmentTarget({operator:asmt.operator,modelName:asmt.modelName})}><span><strong>{asmt.operator}</strong><small>{asmt.modelName || 'Общий статус'}</small></span><ICONS.Edit size={15} /></button>)}</div>}</div>
-      <div className="ct-roster-tools"><h2><ICONS.Send size={17} />Отправка состава</h2><p>Автоотправка после 10:00 и 22:00 · Киев</p>{!rosterNeedsFix && rosterStatusText && <p className="ct-roster-all-good" role="status">{rosterStatusText}</p>}<div className="ct-roster-actions"><button className="ct-button" disabled={isSendingTelegram} onClick={() => sendRosterToTelegram(true)}><ICONS.Send size={14} />{isSendingTelegram ? 'Отправляем…' : 'Отправить в TG'}</button><button className="ct-button" onClick={syncRosterToAllMonths}><ICONS.Layers size={14} />На будущие месяцы</button></div><small>«На будущие месяцы» заменяет состав остальных периодов текущим.</small></div>
+      <div className="ct-roster-tools"><h2><ICONS.Send size={17}/>Telegram · {currentPeriod?.label}</h2><p>Автоотправка текущего месяца после 10:00 и 22:00 · Киев</p>
+        <div className={`ct-roster-delivery is-${deliveryTone}`} role="status"><strong>{deliveryLabel}</strong>
+          {deliveryChanged && <span>После снимка состав изменён — отправьте актуальный.</span>}
+          {deliveryError && <span>Последний известный статус может быть устаревшим. Проверяем каждые 10 секунд.</span>}
+          {delivery && <dl><div><dt>{['sending','unknown','failed'].includes(delivery.status)?'Попытка отправки':'Отправлено'}</dt><dd>{deliveryTime(delivery.createdAt)} · {delivery.source==='scheduled'?'по расписанию':'вручную'}</dd></div>
+          {delivery.actor && <div><dt>{delivery.status==='ok'?'Подтвердил':'Отклонил'}</dt><dd>{delivery.actor} · {deliveryTime(delivery.updatedAt)}</dd></div>}</dl>}
+        </div>
+        <div className="ct-roster-actions"><button className="ct-button ct-button-primary" disabled={isSendingTelegram} onClick={()=>sendRosterToTelegram(true)}><ICONS.Send size={14}/>{isSendingTelegram?'Отправляем…':'Отправить в TG'}</button><button className="ct-button" onClick={syncRosterToAllMonths}><ICONS.Layers size={14}/>На будущие месяцы</button></div>
+        <small>В Telegram отправляется весь состав выбранного месяца, независимо от фильтра. Перенос затрагивает только будущие открытые месяцы.</small>
+      </div>
     </section>
+
+    <RosterHistory periodId={state.selectedPeriodId} revision={state.syncRevision}/>
 
     {editingCell && <RosterDialog title="Назначить оператора" close={closeAssignment} wide>
       {assignmentError && <p className="ct-roster-notice is-error" role="alert">{assignmentError}</p>}
@@ -725,9 +744,10 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
         <div className="ct-roster-picker"><button className="ct-roster-pick is-gap" onClick={() => handleAssign('ДЫРКА')}><ICONS.Penalty size={17} /><span><strong>Нет оператора</strong><small>Отметить пропуск в смене</small></span></button>
           {operators.filter(op => op !== 'ДЫРКА' && op.toLocaleLowerCase().includes(operatorSearch.trim().toLocaleLowerCase())).map(op => {
             const days = operatorWorkingDays[op] || 0;
-            const assignment = rosterEntries.find(e => e.shift === editingCell.shift && e.operator === op);
-            const otherModels = assignment?.models.filter(m => m !== editingCell.model) || [];
-            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">{internshipLabel(op)}</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
+            const assignedModels = [...new Set(rosterEntries.filter(e => e.shift === editingCell.shift && e.operator === op).flatMap(e=>e.models))];
+            const otherModels = assignedModels.filter(m=>m!==editingCell.model);
+            const capacity=assignedModels.length;
+            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className={`ct-roster-capacity ${capacity>=2?'is-full':capacity?'is-partial':'is-free'}`}>{capacity>=2?`${capacity} анкеты · лимит`:capacity?'1 анкета · есть место':'Свободен · 0 из 2'}</span><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">{internshipLabel(op)}</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
           })}
           {!operators.some(op => op !== 'ДЫРКА' && op.toLocaleLowerCase().includes(operatorSearch.trim().toLocaleLowerCase())) && <p className="ct-roster-empty-search">Операторы не найдены</p>}
         </div>
