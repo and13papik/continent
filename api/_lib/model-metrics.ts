@@ -2,15 +2,17 @@ import { createHash } from 'node:crypto';
 import { getOmToken, isPlaceholderToken } from './om-store.js';
 import { getKyivDateStr, kyivWallTimeToUTC } from './shifts.js';
 import { offsetShiftDate } from '../../operatorHistory.js';
-import { modelFields, priceBands, type ModelAccount, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelValues } from '../../modelMetrics.js';
+import { modelFields, offsetModelMonth, priceBands, type DailyModelSales, type ModelAccount, type ModelAudienceSales, type ModelCampaignReport, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelValues } from '../../modelMetrics.js';
+import { loadModelCampaigns } from './model-campaigns.js';
 
 type Account = ModelAccount & {platformId: string};
-type Transaction = {id: string; amount: number | null; type: string; status: string; timestamp: string};
-type Window = ModelPeriod & {start: string; end: string};
+type Transaction = {id: string; amount: number | null; type: string; status: string; timestamp: string; fanId?: string};
+type ModelReport = ModelPortfolio | ModelPriceReport | ModelCampaignReport;
+export type ModelWindow = ModelPeriod & {start: string; end: string};
 const kyivDay = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit'});
 const accountCache = new Map<string, {at: number; value: Account[]}>();
-const reports = new Map<string, {at: number; value: ModelPortfolio | ModelPriceReport}>();
-const flights = new Map<string, Promise<ModelPortfolio | ModelPriceReport>>();
+const reports = new Map<string, {at: number; value: ModelReport}>();
+const flights = new Map<string, Promise<ModelReport>>();
 
 function amount(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -39,12 +41,24 @@ async function onlyMonster(path: string, token: string, deadline: number) {
 const safeError = (reason: unknown) => reason instanceof Error && !['AbortError', 'TimeoutError', 'TypeError', 'SyntaxError'].includes(reason.name)
   ? reason.message : 'OnlyMonster временно не ответил. Повторите загрузку.';
 
-export function modelWindows(today: string, days: 7 | 30): {current: Window; previous: Window} {
-  const window = (startDate: string, exclusiveDate: string): Window => ({
+function makeWindow(startDate: string, exclusiveDate: string): ModelWindow {
+  return {
     startDate, endDate: offsetShiftDate(exclusiveDate, -1), start: kyivWallTimeToUTC(startDate, 0), end: kyivWallTimeToUTC(exclusiveDate, 0),
-  });
+  };
+}
+
+export function modelWindows(today: string, days: 7 | 30): {current: ModelWindow; previous: ModelWindow} {
   const middle = offsetShiftDate(today, -days);
-  return {current: window(middle, today), previous: window(offsetShiftDate(today, -days * 2), middle)};
+  return {current: makeWindow(middle, today), previous: makeWindow(offsetShiftDate(today, -days * 2), middle)};
+}
+
+export function modelMonthWindows(today: string, month: unknown, baseline: unknown) {
+  const isMonth = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= '2016-02';
+  if (!isMonth(month) || !isMonth(baseline) || baseline >= month || month >= today.slice(0, 7)) return null;
+  return {
+    current: makeWindow(`${month}-01`, `${offsetModelMonth(month, 1)}-01`),
+    previous: makeWindow(`${baseline}-01`, `${offsetModelMonth(baseline, 1)}-01`),
+  };
 }
 
 async function loadAccounts(token: string, identity: string, deadline: number) {
@@ -73,7 +87,7 @@ async function loadAccounts(token: string, identity: string, deadline: number) {
   return result;
 }
 
-async function overview(account: Account, window: Window, token: string, deadline: number): Promise<ModelValues> {
+async function overview(account: Account, window: ModelWindow, token: string, deadline: number): Promise<ModelValues> {
   const to = new Date(Date.parse(window.end) - 1).toISOString();
   const query = new URLSearchParams({from: window.start, to, earnings_type: 'net', include_subscription_revenue: 'true'});
   const path = `platforms/onlyfans/accounts/${encodeURIComponent(account.platformId)}/overview-metrics?${query}`;
@@ -82,7 +96,7 @@ async function overview(account: Account, window: Window, token: string, deadlin
   return Object.fromEntries(Object.keys(modelFields).map(field => [field, amount(body[field])])) as ModelValues;
 }
 
-async function portfolio(accounts: Account[], current: Window, previous: Window, token: string, deadline: number): Promise<ModelPortfolio> {
+async function portfolio(accounts: Account[], current: ModelWindow, previous: ModelWindow, token: string, deadline: number): Promise<ModelPortfolio> {
   const result: ModelOverview[] = [];
   for (let index = 0; index < accounts.length; index += 3) {
     const batch = await Promise.all(accounts.slice(index, index + 3).map(async account => {
@@ -101,30 +115,39 @@ async function portfolio(accounts: Account[], current: Window, previous: Window,
   return {success: true, accounts: result, current: modelPeriod(current), previous: modelPeriod(previous), generatedAt: new Date().toISOString()};
 }
 
-function modelPeriod({startDate, endDate}: Window): ModelPeriod { return {startDate, endDate}; }
+function modelPeriod({startDate, endDate}: ModelWindow): ModelPeriod { return {startDate, endDate}; }
 
-export function summarizeModelTransactions(rows: Transaction[], current: Window, previous: Window) {
+export function summarizeModelTransactions(rows: Transaction[], current: ModelWindow, previous: ModelWindow) {
   const currentPrices = priceBands.map(() => ({count: 0, gross: 0}));
   const previousPrices = priceBands.map(() => ({count: 0, gross: 0}));
   const exact = new Map<number, {count: number; previous: number}>();
-  const points = new Map<string, {date: string; gross: number; ppvGross: number}>();
-  for (let day = current.startDate; day <= current.endDate; day = offsetShiftDate(day, 1)) points.set(day, {date: day, gross: 0, ppvGross: 0});
+  const dayMap = (window: ModelWindow) => {
+    const points = new Map<string, DailyModelSales>();
+    for (let day = window.startDate; day <= window.endDate; day = offsetShiftDate(day, 1)) points.set(day, {date: day, gross: 0, ppvGross: 0});
+    return points;
+  };
+  const points = dayMap(current), oldPoints = dayMap(previous);
+  const fans = new Map<string, FanPurchases>(), oldFans = new Map<string, FanPurchases>();
+  let unlinked = 0, oldUnlinked = 0;
   const used = new Set<string>();
-  const lower = Date.parse(previous.start), middle = Date.parse(current.start), upper = Date.parse(current.end);
+  const lower = Date.parse(previous.start), previousEnd = Date.parse(previous.end);
+  const middle = Date.parse(current.start), upper = Date.parse(current.end);
   let pendingReturns = 0, unknownAmounts = 0;
   for (const tx of rows) {
     const timestamp = Date.parse(tx.timestamp);
-    if (!Number.isFinite(timestamp) || timestamp < lower || timestamp >= upper || used.has(tx.id)) continue;
+    if (!Number.isFinite(timestamp) || timestamp < lower || timestamp >= upper || (timestamp >= previousEnd && timestamp < middle) || used.has(tx.id)) continue;
     used.add(tx.id);
     const isCurrent = timestamp >= middle;
     if (/refund|return|chargeback/i.test(tx.status)) { if (isCurrent) pendingReturns++; continue; }
-    if (tx.amount === null || tx.amount < 0) { unknownAmounts++; continue; }
-    const cents = Math.round(tx.amount * 100);
     const ppv = tx.type.trim().toLowerCase() === 'payment for message';
-    if (isCurrent) {
-      const point = points.get(kyivDay.format(timestamp));
-      if (point) { point.gross += cents; if (ppv) point.ppvGross += cents; }
+    if (tx.amount === null || tx.amount < 0) {
+      unknownAmounts++;
+      if (ppv) { if (isCurrent) unlinked++; else oldUnlinked++; }
+      continue;
     }
+    const cents = Math.round(tx.amount * 100);
+    const point = (isCurrent ? points : oldPoints).get(kyivDay.format(timestamp));
+    if (point) { point.gross += cents; if (ppv) point.ppvGross += cents; }
     if (ppv && cents > 0) {
       const bucket = (isCurrent ? currentPrices : previousPrices)[priceBands.findIndex(band => cents < band.upper)];
       bucket.count++;
@@ -132,21 +155,46 @@ export function summarizeModelTransactions(rows: Transaction[], current: Window,
       const record = exact.get(cents) ?? {count: 0, previous: 0};
       record[isCurrent ? 'count' : 'previous']++;
       exact.set(cents, record);
+      if (!tx.fanId) { if (isCurrent) unlinked++; else oldUnlinked++; continue; }
+      const cohort = isCurrent ? fans : oldFans;
+      const fan = cohort.get(tx.fanId) ?? {count: 0, gross: 0, first: cents, time: timestamp, id: tx.id};
+      fan.count++;
+      fan.gross += cents;
+      if (timestamp < fan.time || (timestamp === fan.time && tx.id < fan.id)) Object.assign(fan, {first: cents, time: timestamp, id: tx.id});
+      cohort.set(tx.fanId, fan);
     }
   }
   const dollars = (prices: typeof currentPrices) => prices.map(bucket => ({count: bucket.count, gross: bucket.gross / 100}));
   const exactPrices = [...exact.entries()].map(([cents, {count, previous}]) => ({price: cents / 100, count, previous, gross: cents * count / 100}))
     .sort((a, b) => b.count - a.count || b.previous - a.previous || a.price - b.price).slice(0, 15);
+  const daily = (series: Map<string, DailyModelSales>) => [...series.values()].map(point => ({...point, gross: point.gross / 100, ppvGross: point.ppvGross / 100}));
   return {currentPrices: dollars(currentPrices), previousPrices: dollars(previousPrices),
-    days: [...points.values()].map(point => ({...point, gross: point.gross / 100, ppvGross: point.ppvGross / 100})), exactPrices, pendingReturns, unknownAmounts};
+    days: daily(points), previousDays: daily(oldPoints), audience: unlinked ? null : summarizeFans(fans), previousAudience: oldUnlinked ? null : summarizeFans(oldFans), exactPrices, pendingReturns, unknownAmounts};
 }
 
-async function priceReport(account: Account, current: Window, previous: Window, token: string, deadline: number): Promise<ModelPriceReport> {
+type FanPurchases = {count: number; gross: number; first: number; time: number; id: string};
+
+function summarizeFans(cohort: Map<string, FanPurchases>): ModelAudienceSales {
+  const fans = [...cohort.values()];
+  const first = new Map<number, number>();
+  for (const fan of fans) first.set(fan.first, (first.get(fan.first) ?? 0) + 1);
+  const gross = fans.reduce((sum, fan) => sum + fan.gross, 0);
+  const top = fans.map(fan => fan.gross).sort((a, b) => b - a).slice(0, 3).reduce((sum, value) => sum + value, 0);
+  return {
+    buyers: fans.length,
+    purchasesPerBuyer: fans.length ? fans.reduce((sum, fan) => sum + fan.count, 0) / fans.length : null,
+    repeatBuyerShare: fans.length ? fans.filter(fan => fan.count > 1).length / fans.length * 100 : null,
+    topThreeGrossShare: gross > 0 ? top / gross * 100 : null,
+    firstPrices: [...first.entries()].map(([cents, buyers]) => ({price: cents / 100, buyers})).sort((a, b) => b.buyers - a.buyers || a.price - b.price).slice(0, 10),
+  };
+}
+
+async function transactionPages(account: Account, start: string, end: string, token: string, deadline: number) {
   const rows: Transaction[] = [];
   let cursor: string | undefined;
   let partial = false;
   for (let page = 0; page < 18; page++) {
-    const query = new URLSearchParams({start: previous.start, end: current.end, limit: '1000'});
+    const query = new URLSearchParams({start, end, limit: '1000'});
     if (cursor) query.set('cursor', cursor);
     try {
       const body = await onlyMonster(`platforms/onlyfans/accounts/${encodeURIComponent(account.platformId)}/transactions?${query}`, token, deadline);
@@ -156,7 +204,8 @@ async function priceReport(account: Account, current: Window, previous: Window, 
           partial = true;
           continue;
         }
-        rows.push({id: tx.id, amount: amount(tx.amount), type: tx.type, status: tx.status, timestamp: tx.timestamp});
+        rows.push({id: tx.id, amount: amount(tx.amount), type: tx.type, status: tx.status, timestamp: tx.timestamp,
+          fanId: typeof tx.fan?.id === 'string' && tx.fan.id ? tx.fan.id : undefined});
       }
       if (!body.cursor) break;
       if (typeof body.cursor !== 'string' || body.cursor === cursor || page === 17) { partial = true; break; }
@@ -167,20 +216,33 @@ async function priceReport(account: Account, current: Window, previous: Window, 
       break;
     }
   }
-  return {success: true, current: modelPeriod(current), previous: modelPeriod(previous), ...summarizeModelTransactions(rows, current, previous),
+  return {rows, partial};
+}
+
+async function priceReport(account: Account, current: ModelWindow, previous: ModelWindow, token: string, deadline: number): Promise<ModelPriceReport> {
+  const parts = current.start === previous.end ? [await transactionPages(account, previous.start, current.end, token, deadline)] : await Promise.all([
+    transactionPages(account, current.start, current.end, token, deadline), transactionPages(account, previous.start, previous.end, token, deadline),
+  ]);
+  const partial = parts.some(part => part.partial);
+  const summary = summarizeModelTransactions(parts.flatMap(part => part.rows), current, previous);
+  return {success: true, current: modelPeriod(current), previous: modelPeriod(previous), ...summary,
+    audience: partial ? null : summary.audience, previousAudience: partial ? null : summary.previousAudience,
     partial, generatedAt: new Date().toISOString()};
 }
 
-export async function modelMetrics(query: Record<string, unknown>, prices: boolean) {
-  if (query.days !== '7' && query.days !== '30') return {status: 400, payload: {success: false, error: 'Выберите период 7 или 30 дней.'}};
-  if (prices && (typeof query.account !== 'string' || !/^\d{1,19}$/.test(query.account))) return {status: 400, payload: {success: false, error: 'Выберите модель.'}};
+export async function modelMetrics(query: Record<string, unknown>, resource: string) {
+  const detail = resource !== 'model-metrics';
+  if (detail && (typeof query.account !== 'string' || !/^\d{1,19}$/.test(query.account))) return {status: 400, payload: {success: false, error: 'Выберите модель.'}};
   const today = getKyivDateStr();
-  const {current, previous} = modelWindows(today, query.days === '7' ? 7 : 30);
+  const windows = query.month !== undefined || query.baseline !== undefined ? modelMonthWindows(today, query.month, query.baseline)
+    : query.days === '7' || query.days === '30' ? modelWindows(today, Number(query.days) as 7 | 30) : null;
+  if (!windows) return {status: 400, payload: {success: false, error: 'Выберите 7 или 30 дней либо два завершённых месяца, сначала более поздний.'}};
+  const {current, previous} = windows;
   try {
     const token = await getOmToken();
     if (isPlaceholderToken(token)) return {status: 503, payload: {success: false, error: 'OnlyMonster не подключён.'}};
     const identity = createHash('sha256').update(token).digest('hex');
-    const key = `${identity}:${today}:${query.days}:${prices ? query.account : 'portfolio'}`;
+    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}`;
     const cached = reports.get(key);
     if (cached && Date.now() - cached.at < 120000) return {status: 200, payload: cached.value};
     const pending = flights.get(key);
@@ -189,13 +251,17 @@ export async function modelMetrics(query: Record<string, unknown>, prices: boole
     const accounts = await loadAccounts(token, identity, deadline);
     const shared = flights.get(key);
     if (shared) return {status: 200, payload: await shared};
-    const account = prices ? accounts.find(row => row.id === query.account) : undefined;
-    if (prices && !account) return {status: 404, payload: {success: false, error: 'Модель недоступна в OnlyMonster.'}};
-    const task = account ? priceReport(account, current, previous, token, deadline) : portfolio(accounts, current, previous, token, deadline);
+    const account = detail ? accounts.find(row => row.id === query.account) : undefined;
+    if (detail && !account) return {status: 404, payload: {success: false, error: 'Модель недоступна в OnlyMonster.'}};
+    const task = !account ? portfolio(accounts, current, previous, token, deadline)
+      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, token, deadline))
+        : priceReport(account, current, previous, token, deadline);
     flights.set(key, task);
     try {
       const payload = await task;
-      if ('partial' in payload ? !payload.partial : payload.accounts.every(row => !row.error)) remember(reports, key, payload);
+      const full = 'accounts' in payload ? payload.accounts.every(row => !row.error)
+        : 'mass' in payload ? !payload.mass.partial && !payload.first.partial : !payload.partial;
+      if (full) remember(reports, key, payload);
       return {status: 200, payload};
     } finally { flights.delete(key); }
   } catch (reason) {

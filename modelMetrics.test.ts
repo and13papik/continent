@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
+import { modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
+import { loadModelCampaigns } from './api/_lib/model-campaigns';
 import handler from './api/onlymonster/analytics';
 
 const mock = vi.hoisted(() => ({token: vi.fn(), session: vi.fn()}));
@@ -42,9 +43,52 @@ describe('model metrics', () => {
     mock.session.mockResolvedValueOnce({role: 'admin'});
     await handler({method: 'GET', query: {resource: 'model-metrics', days: '7'}}, res);
     expect(res.status).toHaveBeenLastCalledWith(403);
+    mock.session.mockResolvedValueOnce({role: 'admin'});
+    await handler({method: 'GET', query: {resource: 'model-campaigns', days: '7', account: '5'}}, res);
+    expect(res.status).toHaveBeenLastCalledWith(403);
     await handler({method: 'POST', query: {resource: 'model-prices', days: '7', account: '1'}}, res);
     expect(res.status).toHaveBeenLastCalledWith(405);
     expect(mock.token).not.toHaveBeenCalled();
+  });
+
+  it('compares full calendar months of different lengths, and ignores transactions in any gap', () => {
+    const adjacent = modelMonthWindows('2026-12-03', '2026-11', '2026-10')!;
+    expect(adjacent.current).toMatchObject({startDate:'2026-11-01', endDate:'2026-11-30'});
+    expect(adjacent.previous).toMatchObject({startDate:'2026-10-01', endDate:'2026-10-31'});
+    const gap = modelMonthWindows('2026-12-03', '2026-11', '2026-09')!;
+    const transactions = [tx('gap', 50, undefined, undefined, '2026-10-02T00:00:00Z'), tx('previous', 40, undefined, undefined, '2026-09-10T00:00:00Z'), tx('current', 12, undefined, undefined, '2026-11-02T00:00:00Z')];
+    const report = summarizeModelTransactions(transactions, gap.current, gap.previous);
+    expect(report.days).toHaveLength(30);
+    expect(report.previousDays).toHaveLength(30);
+    expect(report.previousPrices[3]).toEqual({gross:40,count:1});
+    expect(modelMonthWindows('2026-12-03', '2026-12', '2026-10')).toBeNull();
+    expect(modelMonthWindows('2026-12-03', '2026-10', '2026-10')).toBeNull();
+    expect(modelMonthWindows('2026-12-03', '2026-13', '2026-10')).toBeNull();
+  });
+
+  it('counts unique PPV buyers and assigns each to their earliest paid message within the period', () => {
+    const purchases = [
+      {...tx('later', 40, undefined, undefined, '2026-12-01T22:30:00Z'), fanId: 'fan1'},
+      {...tx('earlier', 15), fanId: 'fan1'},
+      {...tx('unrelated', 200, 'Tip from'), fanId: 'fan1'},
+      {...tx('another-fan', 25), fanId: 'fan2'},
+      {...tx('prior', 80, undefined, undefined, '2026-11-24T05:30:00Z'), fanId: 'fan1'},
+    ];
+    const result = summarizeModelTransactions(purchases, current, previous);
+    expect(result.audience).toMatchObject({buyers: 2, purchasesPerBuyer: 1.5, repeatBuyerShare: 50, firstPrices: [{price: 15, buyers: 1}, {price: 25, buyers: 1}]});
+    expect(result.previousAudience?.firstPrices).toEqual([{price: 80, buyers: 1}]);
+    expect(JSON.stringify(result)).not.toContain('fan1');
+    expect(summarizeModelTransactions([...purchases, tx('unlinked', 5)], current, previous).audience).toBeNull();
+  });
+
+  it('separates mass message views from priority purchases and ignores later steps and duplicate sends', async () => {
+    const mass = {id:'mass',status:'done',created_at:'2026-11-29T04:30:00Z',message:{price_gross:15},stats:{sent_messages_count:80,viewed_messages_count:10,purchased_messages_count:3,purchased_amount_gross:45}};
+    const first = {id:'first',status:'sent',created_at:'2026-11-27T04:30:00Z',messages:[{step:1,price_gross:25},{step:0,price_gross:10}],stats:{sent_messages_count:110,viewed_messages_count:20,purchased_messages_count:5,purchased_amount_gross:50}};
+    const request = vi.fn(async (path: string) => path.includes('/mass-messages') ? {items:[mass,mass],has_more:false} : {items:[first,{...first,id:'free-first',messages:[{step:0,price_gross:0},{step:1,price_gross:25}]}],has_more:false});
+    const result = await loadModelCampaigns('5', current, previous, request);
+    expect(result.mass.rows).toEqual([{price:15,current:{campaigns:1,sent:80,opened:10,purchased:3,gross:45},previous:null}]);
+    expect(result.first.rows).toEqual([{price:10,current:{campaigns:1,sent:110,opened:null,purchased:5,gross:50},previous:null}]);
+    expect(JSON.stringify(result)).not.toContain('free-first');
   });
 
   it('loads account totals with net and subscription settings, and reads only token-visible account transactions', async () => {
