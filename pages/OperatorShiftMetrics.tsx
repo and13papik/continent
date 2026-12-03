@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Search, UserRound, X } from 'lucide-react';
+import { RefreshCw, Search, UserRound } from 'lucide-react';
 import { OnlyMonsterOperators, omMoney } from '../components/OnlyMonsterOperators';
 import { getCurrentKyivShift, getCurrentKyivShiftIndex, getKyivDateStr, getShiftRangeForDate, SHIFTS_CONFIG } from '../api/_lib/shifts';
-import { shiftMetricTotal, type OperatorShiftReport, type ShiftOperator } from '../operatorShiftMetrics';
-import { analysisFields, type MetricKey } from '../shiftAnalysis';
+import { operatorIsInactive, shiftMetricTotal, type OperatorShiftReport, type ShiftOperator } from '../operatorShiftMetrics';
+import OperatorMetricDetails from '../components/OperatorMetricDetails';
 import './Metrics.css';
 import './OperatorShiftMetrics.css';
 
@@ -12,13 +12,14 @@ const dayBefore = (date: string) => new Date(Date.parse(date+'T12:00:00Z')-86400
 const duration = (value?: number | null) => value == null ? '—' : `${Math.floor(Math.round(value)/60)}м ${Math.round(value)%60}с`;
 const timestamp = (value: string) => new Date(value).toLocaleString('ru-RU',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 type SortKey = 'messages_count' | 'earnings' | 'reply_time_avg' | 'paid_messages_count' | 'sold_messages_count';
-const detailKeys: MetricKey[] = ['messages_count','paid_messages_count','sold_messages_count','soldSentRatio','replySeconds','sold_messages_price_sum','sold_posts_price_sum','tips_amount_sum','ppvAverage','typed_messages_count','copied_messages_count','template_messages_count','internal_templates_count','free_media_messages_count'];
+const sortLabels: Record<SortKey, string> = { messages_count: 'по сообщениям', earnings: 'по доходу', reply_time_avg: 'по времени ответа', paid_messages_count: 'по отправленным PPV', sold_messages_count: 'по проданным PPV' };
 
 export default function OperatorShiftMetrics() {
   const [date,setDate]=useState(operationalDate),[shift,setShift]=useState(getCurrentKyivShiftIndex);
   const [view,setView]=useState<'cards'|'list'>('cards'),[search,setSearch]=useState(''),[sort,setSort]=useState<SortKey>('messages_count'),[ascending,setAscending]=useState(false);
   const [request,setRequest]=useState(0),[snapshot,setSnapshot]=useState<{key:string;report:OperatorShiftReport}|null>(null);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState<ShiftOperator|null>(null);
+  const [activeOnly, setActiveOnly] = useState(false);
   const key=`${date}:${shift}`,data=snapshot?.key===key?snapshot.report:null;
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -36,12 +37,18 @@ export default function OperatorShiftMetrics() {
     })();
     return()=>{active=false;controller.abort();};
   },[date,shift,key,request]);
-  useEffect(()=>{if(selected)dialog.current?.showModal();else dialog.current?.close();},[selected]);
+  useEffect(()=>{
+    if (!selected) { dialog.current?.close(); return; }
+    dialog.current?.showModal();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = overflow; };
+  },[selected]);
   const sorted=useMemo(()=>[...(data?.operators||[])].sort((a,b)=>{
     const left=a[sort],right=b[sort];if(left==null)return right==null?0:1;if(right==null)return -1;
     return (ascending?1:-1)*(left-right)||a.name.localeCompare(b.name);
   }),[data,sort,ascending]);
-  const visible=sorted.filter(op=>`${op.name} ${op.user_id} ${(op.creator_ids||[]).map(id=>data?.accounts.find(a=>a.id===id)?.name||id).join(' ')}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const visible=sorted.filter(op=>(!activeOnly || !operatorIsInactive(op)) && `${op.name} ${op.user_id} ${(op.creator_ids||[]).map(id=>data?.accounts.find(a=>a.id===id)?.name||id).join(' ')}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const renderModels=(op:ShiftOperator,avatars=false)=>{
     if(!op.creator_ids.length)return avatars?<span className="om-model-avatar om-model-avatar-empty" title="Анкеты не указаны"><UserRound size={15}/></span>:null;
     return op.creator_ids.map(id=>{
@@ -71,12 +78,13 @@ export default function OperatorShiftMetrics() {
       <section className="om-operators-panel" aria-label="Операторы смены" aria-busy={loading}>
         <header className="om-section-heading"><h2>Операторы <span className="om-muted">{visible.length} / {data.operators.length}</span></h2><div className="om-segment"><button aria-pressed={view==='list'} onClick={()=>setView('list')}>Список</button><button aria-pressed={view==='cards'} onClick={()=>setView('cards')}>Карточки</button></div></header>
         <div className="om-operator-filters"><label className="om-metric-search"><Search size={15}/><input aria-label="Найти оператора или анкету" placeholder="Оператор или анкета…" value={search} onChange={e=>setSearch(e.target.value)}/></label><div className="om-actions"><select aria-label="Сортировка операторов" value={sort} onChange={e=>{const value=e.target.value as SortKey;setSort(value);setAscending(value==='reply_time_avg');}}><option value="messages_count">По сообщениям</option><option value="earnings">По доходу</option><option value="reply_time_avg">По времени ответа</option><option value="paid_messages_count">По отправленным PPV</option><option value="sold_messages_count">По проданным PPV</option></select><button className="ct-button" aria-label={ascending?'По возрастанию':'По убыванию'} onClick={()=>setAscending(value=>!value)}>{ascending?'↑':'↓'}</button></div></div>
-        <OnlyMonsterOperators operators={visible} view={view} formatDuration={duration} onDetail={setSelected} renderModels={renderModels} getRank={op=>sorted.findIndex(row=>row.user_id===op.user_id)+1} highlightRanks={sort==='reply_time_avg'?ascending:!ascending} isHandover={()=>false} estimated/>
+        <div className="om-ranking-context"><span>Рейтинг {sortLabels[sort]} <span aria-hidden="true">{ascending?'↑':'↓'}</span></span><label><input type="checkbox" checked={activeOnly} onChange={event=>setActiveOnly(event.target.checked)}/>Только с активностью</label></div>
+        <OnlyMonsterOperators operators={visible} view={view} formatDuration={duration} onDetail={setSelected} renderModels={renderModels} modelNames={op=>op.creator_ids.map(id=>data.accounts.find(account=>account.id===id)?.name || `Анкета #${id}`).join(' · ')} getRank={op=>sorted.findIndex(row=>row.user_id===op.user_id)+1} highlightRanks={sort==='reply_time_avg'?ascending:!ascending} isHandover={()=>false} estimated refined/>
       </section>
       <p className="om-metric-note">NET ≈ — расчёт после комиссии 20% от продаж PPV, постов и чаевых. «Конверсия PPV» — отношение проданных к отправленным за этот интервал; покупки могут относиться к более ранним сообщениям. «—» означает, что показатель не предоставлен или его нельзя корректно объединить.</p>
     </>}
-    <dialog ref={dialog} className="om-metric-dialog" onClose={()=>setSelected(null)} onClick={e=>{if(e.target===e.currentTarget)setSelected(null);}} aria-labelledby="operator-metrics-title">
-      {selected&&<div><header><div><h2 id="operator-metrics-title">{selected.name}</h2><p>{data?.range.label} · {date.split('-').reverse().join('.')}</p></div><button className="ct-button" aria-label="Закрыть статистику" onClick={()=>setSelected(null)}><X size={18}/></button></header><div className="om-model-chips">{renderModels(selected)}</div><div className="om-detail-income"><span>Продажи оператора · NET ≈</span><strong>{omMoney(selected.earnings)}</strong></div><dl>{detailKeys.map(metric=>{const value=selected.metrics[metric],unit=analysisFields[metric][1];return <div key={metric}><dt>{analysisFields[metric][0]}</dt><dd>{value===null?'—':unit==='money'?omMoney(value):unit==='seconds'?duration(value):`${value}${unit==='percent'?'%':''}`}</dd></div>;})}</dl><p className="om-metric-note">Показатели только за выбранную смену. Для объединённого среднего времени ответа нужны веса ответов от OnlyMonster; без них показываем «—».</p></div>}
+    <dialog ref={dialog} className="om-metric-drawer" onCancel={()=>setSelected(null)} onClose={()=>setSelected(null)} onClick={e=>{if(e.target===e.currentTarget)setSelected(null);}} aria-labelledby="operator-metrics-title">
+      {selected&&data&&<OperatorMetricDetails operator={selected} report={data} models={renderModels(selected)} modelAvatars={renderModels(selected,true)} formatDuration={duration} onClose={()=>setSelected(null)}/>}
     </dialog>
   </div>;
 }
