@@ -18,6 +18,7 @@ import { isPlaceholderToken } from "./api/_lib/om-store.js";
 import onlyMonsterProxyHandler from "./api/onlymonster/proxy.js";
 import onlyMonsterAnalyticsHandler from "./api/onlymonster/analytics.js";
 import shiftAnalysisHandler from "./api/onlymonster/shift-analysis.js";
+import onlyMonsterPaused from './api/_lib/onlymonster-paused.js';
 import onlyMonsterAdminHandler, { purgeExpiredLiveEvents } from "./api/onlymonster/admin.js";
 import webhookHandler from "./api/webhook.js";
 import { runMigrationDryRun } from "./scripts/dry_run_migration";
@@ -43,6 +44,7 @@ async function startServer() {
 
 
   app.all('/api/roster', rosterHandler);
+  app.use('/api/integrations/onlymonster', onlyMonsterPaused);
 
   // OnlyMonster Webhook handlers & DB tools
   app.all("/api/webhook", (req, res) => webhookHandler(req, res));

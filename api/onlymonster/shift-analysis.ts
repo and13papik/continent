@@ -10,7 +10,9 @@ const cleanText = (v: unknown, max: number, required = true) => {
   if (typeof v !== 'string' || v.trim().length > max || (required && !v.trim())) throw new Error('Проверьте заполнение и длину полей');
   return v.trim();
 };
-export default async function handler(req: any, res: any) {
+export { default } from '../_lib/onlymonster-paused.js';
+
+export async function shiftAnalysisWhenEnabled(req: any, res: any) {
   const actor = await requireSession(req, res, false); if (!actor) return;
   const query = req.query || Object.fromEntries(new URL(req.url, 'http://localhost').searchParams);
   const action = query.action || 'report', method = req.method || 'GET';

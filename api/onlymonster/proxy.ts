@@ -12,7 +12,9 @@ function sendJson(res: any, status: number, data: any) {
   return res.end(JSON.stringify(data));
 }
 
-export default async function handler(req: any, res: any) {
+export { default } from '../_lib/onlymonster-paused.js';
+
+export async function proxyWhenEnabled(req: any, res: any) {
   if (!await requireSession(req, res, false)) return;
   const method = req.method || 'GET';
   if (method !== 'GET') {

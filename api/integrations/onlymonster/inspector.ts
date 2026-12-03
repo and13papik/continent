@@ -10,7 +10,9 @@ function sendJson(res: any, status: number, data: any) {
   return res.end(JSON.stringify(data));
 }
 
-export default async function handler(req: any, res: any) {
+export { default } from '../../_lib/onlymonster-paused.js';
+
+export async function inspectorWhenEnabled(req: any, res: any) {
   if (!await requireSession(req, res, true)) return;
   try {
     const method = req.method || 'GET';
