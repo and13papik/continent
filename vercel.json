@@ -21,5 +21,29 @@
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
+  ],
+  "functions": {
+    "api/roster.ts": {
+      "includeFiles": "assets/fonts/**",
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/roster?action=cron",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/roster?action=cron",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/roster?action=cron",
+      "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/roster?action=cron",
+      "schedule": "0 20 * * *"
+    }
   ]
 }
