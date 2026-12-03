@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import handler from './api/onlymonster/shift-analysis';
+import { shiftAnalysisWhenEnabled as handler } from './api/onlymonster/shift-analysis';
 const mock = vi.hoisted(() => ({ getUser: vi.fn(), db: vi.fn(), report: vi.fn(), ai: vi.fn() }));
 vi.mock('@supabase/supabase-js', () => ({createClient: () => ({auth: {getUser: mock.getUser}})}));
 vi.mock('./api/_lib/supabase', () => ({getSupabaseClient: async () => ({from: mock.db})}));

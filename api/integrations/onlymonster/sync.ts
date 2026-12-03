@@ -15,7 +15,9 @@ function getOnlyMonsterBaseUrl(): string {
   return url.replace(/\/+$/, "");
 }
 
-export default async function handler(req: any, res: any) {
+export { default } from '../../_lib/onlymonster-paused.js';
+
+export async function syncWhenEnabled(req: any, res: any) {
   if (!await requireSession(req, res, true)) return;
   try {
     const method = req.method || 'POST';
