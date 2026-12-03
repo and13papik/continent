@@ -37,13 +37,15 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
   const seen = new Set<string>();
   const lower = Date.parse(previous.start), previousEnd = Date.parse(previous.end);
   const middle = Date.parse(current.start), upper = Date.parse(current.end);
-  let cursor: string | undefined;
+  let cursor = kind === 'mass' ? current.end : undefined;
+  let pageSize = kind === 'mass' ? 25 : 100;
+  const maxPages = kind === 'mass' ? 40 : 10;
   let partial = false;
   let error: string | undefined;
   const path = `accounts/${encodeURIComponent(account)}/${kind === 'mass' ? 'mass-messages' : 'priority-mass-message-campaigns'}`;
-  for (let page = 0; page < 10; page++) {
-    const query = new URLSearchParams({limit: '100'});
-    if (kind === 'first') { query.set('offset', String(page * 100)); query.set('include_archived', 'true'); }
+  for (let page = 0; page < maxPages; page++) {
+    const query = new URLSearchParams({limit: String(pageSize)});
+    if (kind === 'first') { query.set('offset', String(page * pageSize)); query.set('include_archived', 'true'); }
     if (cursor) query.set('to', cursor);
     try {
       const body = await request(`${path}?${query}`) as {items?: unknown; has_more?: unknown};
@@ -69,7 +71,7 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
         grouped.set(cents, record);
       }
       if (!body.has_more || oldest < lower) break;
-      if (!Number.isFinite(oldest) || page === 9) { partial = true; break; }
+      if (!Number.isFinite(oldest) || page === maxPages - 1) { partial = true; break; }
       if (kind === 'mass') {
         const next = new Date(oldest).toISOString();
         if (next === cursor) { partial = true; break; }
@@ -77,6 +79,16 @@ async function campaignSource(account: string, kind: Kind, current: ModelWindow,
       }
       await new Promise(resolve => setTimeout(resolve, 230));
     } catch (reason) {
+      if (reason instanceof Error && reason.name === 'TimeoutError') {
+        if (kind === 'mass' && pageSize > 5) {
+          pageSize = 5;
+          page--;
+          continue;
+        }
+        partial = true;
+        error = 'OnlyMonster не успел вернуть рассылки за выбранный период. Попробуйте загрузить отчёт ещё раз.';
+        break;
+      }
       partial = true;
       error = reason instanceof Error && !['TimeoutError', 'AbortError', 'TypeError', 'SyntaxError'].includes(reason.name)
         ? reason.message : 'OnlyMonster временно не вернул статистику рассылок.';

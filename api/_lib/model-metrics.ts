@@ -24,8 +24,8 @@ function remember<T>(map: Map<string, {at: number; value: T}>, key: string, valu
   if (map.size > 64) map.delete(map.keys().next().value!);
 }
 
-async function onlyMonster(path: string, token: string, deadline: number) {
-  const time = Math.min(9000, deadline - Date.now());
+async function onlyMonster(path: string, token: string, deadline: number, timeout = 9000) {
+  const time = Math.min(timeout, deadline - Date.now());
   if (time <= 0) throw Error('OnlyMonster не успел вернуть все данные.');
   const response = await fetch(`https://omapi.onlymonster.ai/api/v0/${path}`, {
     headers: {'x-om-auth-token': token}, signal: AbortSignal.timeout(time), redirect: 'error',
@@ -281,7 +281,7 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
     const account = detail ? accounts.find(row => row.id === query.account) : undefined;
     if (detail && !account) return {status: 404, payload: {success: false, error: 'Модель недоступна в OnlyMonster.'}};
     const task = !account ? portfolio(accounts, current, previous, token, deadline)
-      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, campaignKey ?? token, deadline))
+      : resource === 'model-campaigns' ? loadModelCampaigns(account.id, current, previous, path => onlyMonster(path, campaignKey ?? token, deadline, path.includes('/mass-messages?') ? 14000 : 9000))
         : priceReport(account, current, previous, token, deadline);
     flights.set(key, task);
     try {
