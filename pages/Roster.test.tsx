@@ -39,6 +39,23 @@ beforeEach(async () => {
 afterEach(() => {act(() => renderer.unmount());vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe('roster assignment edits preserve unrelated history', () => {
+  it('keeps both existing models when a third is selected', async () => {
+    act(() => renderer.unmount());
+    state.rosterData!.push(entry('two-models','period',['First','Second'],'Replacement'));
+    const before=structuredClone(state);
+    await act(async () => {renderer=TestRenderer.create(<Harness />, {createNodeMock:element=>element.type==='dialog'?{showModal(){},close(){}}:null});});
+    act(()=>renderer.root.findByProps({'aria-label':'Model, Утро: Admin'}).props.onClick());
+    act(()=>button('Заменить оператора').props.onClick());
+    const choice=renderer.root.findAllByType('button').find(node=>node.props.className?.includes('ct-roster-pick') && node.findAllByType('strong').some(n=>n.children.includes('Replacement')))!;
+    act(()=>choice.props.onClick());
+    expect(renderer.root.findByProps({role:'alert'}).children.join('')).toContain('First, Second');
+    expect(state).toEqual(before);
+  });
+  it('copies only to future open months and preserves closed history',()=>{
+    const before=structuredClone(state);
+    act(()=>button('На будущие месяцы').props.onClick());
+    expect(state).toEqual(before);
+  });
   it('replaces an operator without deleting empty records in closed or unrelated periods', () => {
     const before = structuredClone(state);
     act(() => renderer.root.findByProps({'aria-label':'Model, Утро: Admin'}).props.onClick());

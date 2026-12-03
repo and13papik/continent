@@ -297,6 +297,8 @@ export interface AppState {
   operationsData: OperationRecord[];
   rosterData?: RosterEntry[];
   operatorAssessments?: OperatorAssessment[];
+  operatorInternships?: { id: string; operator: string; active: boolean; updatedAt: string }[];
+  operatorWorkDays?: { id: string; operator: string; date: string; updatedAt: string }[];
   priorityModels?: string[];
   inactiveModels?: string[];
   accountingPeriods: AccountingPeriod[];

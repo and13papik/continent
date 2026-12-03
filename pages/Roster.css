@@ -154,3 +154,9 @@
   .ct-roster-add { flex-wrap: wrap; }
   .ct-roster-add label { flex-basis: 100%; }
 }
+
+.ct-roster-internship {margin:16px 0;padding:16px;border:1px solid var(--ct-border,#ddd);border-radius:16px;font-size:13px;}
+.ct-roster-internship p {margin:10px 0;color:var(--ct-text-muted,#64748b);}
+.ct-roster-internship input[type=date] {padding:8px;border:1px solid #ccc;border-radius:8px;color:inherit;background:transparent;}
+.ct-roster-workdays {display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;}
+.ct-roster-workdays button {padding:4px 8px;border-radius:6px;background:#7361dc18;}

@@ -1,4 +1,5 @@
-import { telegramFetch } from '../telegramClient';
+import { rosterSnapshot } from '../rosterSnapshot';
+import { assignmentConflict, confirmWorkDay, internshipDays, isRosterTrainee, kyivDate } from '../rosterRules';
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import html2canvas from 'html2canvas';
@@ -51,9 +52,10 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const fallbackPeriodId = useMemo(() => {
     const hasCurrent = (state.rosterData || []).some((e: RosterEntry) => e.periodId === state.selectedPeriodId);
     if (hasCurrent) return state.selectedPeriodId;
+    if (!currentPeriod || currentPeriod.status === 'closed') return null;
 
     const periodsWithRoster = state.accountingPeriods
-      .filter(p => (state.rosterData || []).some(e => e.periodId === p.id))
+      .filter(p => p.startAt < currentPeriod.startAt && (state.rosterData || []).some(e => e.periodId === p.id))
       .sort((a, b) => new Date(b.startAt).getTime() - new Date(a.startAt).getTime());
 
     return periodsWithRoster[0]?.id || null;
@@ -96,7 +98,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           updatedAt: new Date().toISOString()
         }));
 
-        if (updateState(prev => ({
+        if (updateState(prev => (prev.rosterData || []).some(e => e.periodId === state.selectedPeriodId) ? prev : ({
           ...prev,
           rosterData: [...(prev.rosterData || []), ...cloned],
           operatorAssessments: [...(prev.operatorAssessments || []), ...clonedAsmts]
@@ -105,57 +107,21 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
     }
   }, [state.selectedPeriodId, currentPeriod?.status, fallbackPeriodId, state.rosterData, state.operatorAssessments, updateState]);
 
-  const operatorWorkingDays = useMemo(() => {
-    const counts: Record<string, number> = {};
-    const operatorsInRoster = Array.from(new Set(rosterEntries.map(e => e.operator)));
-    
-    operatorsInRoster.forEach(opName => {
-      const uniqueDates = new Set(
-        state.incomeData
-          .filter(r => r.operator === opName)
-          .map(r => r.date)
-      );
-      counts[opName] = uniqueDates.size;
-    });
-    return counts;
-  }, [state.incomeData, rosterEntries]);
-
-  // Alert for finishing internship
-  useEffect(() => {
-    // Collect all operators currently in roster
-    const operatorsInRoster = Array.from(new Set(rosterEntries.map(e => e.operator)));
-    
-    operatorsInRoster.forEach(async opName => {
-      if (opName === 'ДЫРКА' || opName === 'СТАЖЕР') return;
-      
-      const days = operatorWorkingDays[opName] || 0;
-      const alreadyNotified = (state.notifiedInterns || []).includes(opName);
-      
-      // If reached 7 days and never notified
-      if (days >= 7 && !alreadyNotified) {
-        try {
-          await fetch('/api/telegram', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: `🎓 <b>СТАЖИРОВКА ЗАВЕРШЕНА</b>\n\nСтажер <b>${opName}</b> отработал 7 дней и успешно закончил стажировку!`,
-            })
-          });
-
-          if (updateState(prev => ({
-            ...prev,
-            notifiedInterns: [...(prev.notifiedInterns || []), opName]
-          })) === false) return;
-        } catch (e) {
-          console.error("Failed to notify graduate", e);
-        }
-      }
-    });
-  }, [rosterEntries, operatorWorkingDays, state.notifiedInterns, updateState]);
+  const [assignmentError, setAssignmentError] = useState('');
+  const [workDate, setWorkDate] = useState(kyivDate());
+  const [internshipError, setInternshipError] = useState('');
+  const operatorWorkingDays = useMemo(() => Object.fromEntries(state.operators.map(op => [op, internshipDays(state, op).length])), [state.operatorWorkDays, state.operators]);
+  const setInternship = (operator: string, active: boolean) => updateState(prev => ({...prev,
+    operatorInternships: [...(prev.operatorInternships || []).filter(r => r.operator !== operator), {id:`internship:${operator}`,operator,active,updatedAt:new Date().toISOString()}]
+  }));
+  const markWorkDay = (operator: string) => {
+    try { updateState(prev => confirmWorkDay(prev, operator, workDate)); setInternshipError(''); }
+    catch (error) { setInternshipError((error as Error).message); }
+  };
 
   const [rosterNeedsFix, setRosterNeedsFix] = useState(false);
   const [rosterStatusText, setRosterStatusText] = useState<string | null>(null);
-  const isAutoSendingRef = useRef(false);
+  const sendRequestId = useRef<string | null>(null);
 
   // Poll roster status from server
   useEffect(() => {
@@ -163,8 +129,8 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
 
     const checkStatus = async () => {
       try {
-        const res = await fetch('/api/roster/status');
-        if (!res.ok) return;
+        const res = await fetch('/api/roster?action=status');
+        if (!res.ok) throw new Error('Статус недоступен');
         const data = await res.json();
         
         if (isMounted && data.success) {
@@ -176,19 +142,14 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           } else if (data.rosterState?.status === 'ok') {
             setRosterStatusText(data.rosterState?.confirmedBy ? `Подтвержден (${data.rosterState.confirmedBy})` : null);
           } else {
-            setRosterStatusText(null);
+            const labels: Record<string,string> = {pending_approval:'Отправлено · ожидает подтверждения',stale:'Состав изменён · требуется новый снимок',unknown:'Отправка не подтверждена · проверьте Telegram',sending:'Отправка выполняется'};
+            setRosterStatusText(labels[data.rosterState?.status] || null);
           }
 
-          // Check for scheduled send trigger (10:00 / 22:00 Kyiv time)
-          if (data.pendingScheduledSend && !isAutoSendingRef.current && !isSendingTelegram) {
-            isAutoSendingRef.current = true;
-            console.log(`[Scheduled Send] Executing scheduled send for slot: ${data.pendingScheduledSend}`);
-            await sendRosterToTelegram(false, needsFix, data.pendingScheduledSend);
-            isAutoSendingRef.current = false;
-          }
+
         }
       } catch (e) {
-        console.error("Failed to check roster status:", e);
+        if (isMounted) setRosterStatusText('Статус Telegram недоступен');
       }
     };
 
@@ -232,106 +193,17 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
       // JPEG compressed 0.85
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
 
-      const DEFAULT_CHAT_ID = '-1003748692600';
-
-      const headerText = (isCorrection || rosterNeedsFix)
-        ? `📊 <b>СОСТАВ КОМАНДЫ (актуальный состав после исправления)</b>`
-        : `📊 <b>СОСТАВ КОМАНДЫ</b>`;
-
-      const captionText = `${headerText}\nПериод: ${currentPeriod?.label || 'Текущий'}\nДата: ${new Date().toLocaleDateString('ru-RU')}\n\n<b>СОСТАВ АКТУАЛЕН?</b>\n\n🔔 <a href="tg://user?id=8679682362">@adm_viksi_viii [Adm]Vi</a> <a href="tg://user?id=6537516111">@adm_rctr Rector</a>`;
-
-      const replyMarkup = {
-        inline_keyboard: [
-          [
-            { text: 'АКТУАЛЕН', callback_data: 'roster_actual' },
-            { text: 'НЕТ', callback_data: 'roster_not_actual' }
-          ]
-        ]
-      };
-
-      let sentSuccessfully = false;
-      let lastErrMsg = '';
-      let legacyEndpointMissing = false;
-
-      // 1. Try sending via backend proxy
-      try {
-        const response = await fetch('/api/telegram/send-roster', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            image: dataUrl,
-            periodLabel: currentPeriod?.label || 'Текущий',
-            isCorrection: isCorrection || rosterNeedsFix,
-            scheduledSlot
-          })
-        });
-
-        const responseText = await response.text();
-        let result: any = null;
-        try {
-          result = JSON.parse(responseText);
-        } catch {
-          console.warn("Backend /api/telegram/send-roster response was not JSON:", responseText.substring(0, 100));
-        }
-
-        if (response.ok && result?.success) {
-          sentSuccessfully = true;
-        } else {
-          lastErrMsg = result?.error || `HTTP ${response.status}: Ошибка сервера`;
-          legacyEndpointMissing = response.status === 404 || response.status === 405;
-        }
-      } catch (apiErr: any) {
-        console.warn("Backend API call failed, falling back to direct Telegram send:", apiErr);
-        lastErrMsg = apiErr?.message || String(apiErr);
-      }
-
-      // 2. Fallback to direct Telegram API if backend failed
-      if (!sentSuccessfully) {
-        if (!legacyEndpointMissing) throw new Error(lastErrMsg || 'Отправка не подтверждена. Проверьте чат перед повтором.');
-        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-        if (!blob) throw new Error('Не удалось сформировать изображение');
-
-        const formData = new FormData();
-        formData.append('chat_id', DEFAULT_CHAT_ID);
-        formData.append('photo', blob, 'roster.jpg');
-        formData.append('caption', captionText);
-        formData.append('parse_mode', 'HTML');
-        formData.append('reply_markup', JSON.stringify(replyMarkup));
-
-        const directRes = await telegramFetch('sendPhoto', {
-          method: 'POST',
-          body: formData
-        });
-
-        const directText = await directRes.text();
-        let directResult: any = null;
-        try {
-          directResult = JSON.parse(directText);
-        } catch {
-          throw new Error('Telegram API вернул некорректный ответ: ' + directText.substring(0, 80));
-        }
-
-        if (directRes.ok && directResult?.ok) {
-          sentSuccessfully = true;
-          // Notify server of the state change
-          fetch('/api/roster/status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'pending_approval', needsFix: false })
-          }).catch(() => {});
-        } else {
-          throw new Error(directResult?.description || lastErrMsg || 'Ошибка при отправке в Telegram');
-        }
-      }
-
-      if (sentSuccessfully) {
-        setRosterNeedsFix(false);
-        setRosterStatusText('Отправлено на подтверждение');
-
-        if (isManual) {
-          alert('Состав успешно отправлен в Telegram!');
-        }
-      }
+      sendRequestId.current ||= crypto.randomUUID();
+      const response = await fetch('/api/roster?action=send', {
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({image:dataUrl,periodId:state.selectedPeriodId,requestId:sendRequestId.current,snapshot:JSON.stringify(rosterSnapshot(state,state.selectedPeriodId))})
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || 'Отправка не подтверждена. Проверьте Telegram.');
+      sendRequestId.current = null;
+      setRosterNeedsFix(false);
+      setRosterStatusText('Отправлено на подтверждение');
+      if (isManual) alert('Состав успешно отправлен в Telegram!');
     } catch (error: any) {
       console.error('Error generating roster screenshot or sending to Telegram:', error);
       if (isManual) {
@@ -575,10 +447,13 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const handleAssign = (operator: string) => {
     if (!editingCell) return;
 
-    const daysWorked = operatorWorkingDays[operator] || 0;
-    const isTrainee = operator !== 'ДЫРКА' && daysWorked < 7;
+    const conflict = assignmentConflict(state, editingCell.model, editingCell.shift, operator);
+    if (conflict) { setAssignmentError(conflict); return; }
+    setAssignmentError('');
+    const isTrainee = isRosterTrainee(state, operator);
 
     if (updateState(prev => {
+      if (assignmentConflict(prev, editingCell.model, editingCell.shift, operator)) return prev;
       const currentPeriodId = prev.selectedPeriodId;
       const roster = [...(prev.rosterData || [])];
       const now = new Date().toISOString();
@@ -642,11 +517,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           const entry = { ...updatedRoster[targetEntryIdx] };
           entry.isTrainee = isTrainee;
 
-          if (operator === 'ДЫРКА' || entry.models.length < 2) {
-            entry.models = [...entry.models, editingCell.model];
-          } else {
-            entry.models = [entry.models[0], editingCell.model];
-          }
+          entry.models = [...new Set([...entry.models, editingCell.model])];
           entry.updatedAt = now;
           updatedRoster[targetEntryIdx] = entry;
         } else {
@@ -717,7 +588,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
       return;
     }
 
-    const otherPeriods = state.accountingPeriods.filter(p => p.id !== state.selectedPeriodId);
+    const otherPeriods = state.accountingPeriods.filter(p => p.id !== state.selectedPeriodId && p.status === 'open' && p.startAt >= (currentPeriod?.startAt || ''));
     if (otherPeriods.length === 0) {
       setSyncBanner({ message: 'Состав зафиксирован. Другие месяцы пока не созданы — при переходе в новый месяц состав перенесется автоматически.', type: 'info' });
       setTimeout(() => setSyncBanner(null), 5000);
@@ -757,13 +628,13 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
 
       return {
         ...prev,
-        rosterData: [...retained, ...newEntries],
+        rosterData: [...(prev.rosterData || []).filter(r => r.periodId !== prev.selectedPeriodId && !otherPeriods.some(p => p.id === r.periodId)), ...retained, ...newEntries],
         deletedIds: Array.from(new Set([...(prev.deletedIds || []), ...deletedIds]))
       };
     }) === false) return;
 
     setSyncBanner({
-      message: `Состав успешно зафиксирован на ВСЕ месяцы (${totalBindings} распределений операторов перенесены во все периоды)!`,
+      message: `Состав успешно зафиксирован на будущие открытые месяцы (${totalBindings} распределений операторов перенесены в открытые периоды)!`,
       type: 'success'
     });
     setTimeout(() => setSyncBanner(null), 6000);
@@ -777,7 +648,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const assignedOperators = new Set(rosterEntries.filter(isNamed).map(entry => entry.operator)).size;
   const replacements = currentAssessments.filter(a => a.status === 'replace');
   const selectedAssignment = editingCell ? getAssignment(editingCell.model, editingCell.shift) : undefined;
-  const closeAssignment = () => { setEditingCell(null); setShowSwapList(false); setOperatorSearch(''); };
+  const closeAssignment = () => { setEditingCell(null); setShowSwapList(false); setOperatorSearch(''); setAssignmentError(''); };
   const shiftIcons = [Sunrise, Sun, Sunset, Moon, Info];
 
   const assessmentBadge = (operator: string, model?: string) => {
@@ -804,7 +675,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           const gap = assignment?.operator === 'ДЫРКА';
           const legacy = assignment?.operator === 'СТАЖЕР';
           const days = assignment ? operatorWorkingDays[assignment.operator] || 0 : 0;
-          const trainee = assignment && !gap && (legacy || days < 7);
+          const trainee = assignment && !gap && (legacy || isRosterTrainee(state, assignment.operator));
           return <td key={shift.type}><button className={`ct-roster-cell ${gap || legacy ? 'is-gap' : assignment ? 'is-assigned' : 'is-empty'}`} aria-label={`${model}, ${shift.label}: ${legacy ? 'Выбрать имя' : gap ? 'Нет оператора' : assignment?.operator || 'Назначить оператора'}`} onClick={() => {setShowSwapList(false);setOperatorSearch('');setEditingCell({model,shift:shift.type});}}>
             {assignment ? <><strong>{gap ? <><ICONS.Penalty size={14} />Нет оператора</> : legacy ? 'Выбрать имя' : assignment.operator}</strong><span className="ct-roster-cell-meta">{trainee && <span className="ct-roster-tag is-trainee"><ICONS.Internship size={12} />Стажёр · {days}/7</span>}{!gap && assessmentBadge(assignment.operator, model)}{!gap && assignment.models.length > 1 && <span className="ct-roster-linked" title={assignment.models.join(', ')}><ICONS.Layers size={11} />{assignment.models.length}</span>}</span></> : <><ICONS.Plus size={16} /><span>Назначить</span></>}
           </button></td>;
@@ -837,13 +708,14 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
     </section>
     <section className="ct-roster-bottom">
       <div className="ct-roster-replacements"><header><h2><ICONS.Transfer size={17} />На замену <b>{replacements.length}</b></h2></header>{!replacements.length ? <p className="ct-roster-all-good"><ICONS.Check size={16} />Нет операторов с отметкой «Заменить»</p> : <div className="ct-roster-replacement-list">{replacements.map(asmt => <button key={asmt.id} onClick={() => setAssessmentTarget({operator:asmt.operator,modelName:asmt.modelName})}><span><strong>{asmt.operator}</strong><small>{asmt.modelName || 'Общий статус'}</small></span><ICONS.Edit size={15} /></button>)}</div>}</div>
-      <div className="ct-roster-tools"><h2><ICONS.Send size={17} />Отправка состава</h2><p>По расписанию: 10:00 и 22:00 · Киев</p>{!rosterNeedsFix && rosterStatusText && <p className="ct-roster-all-good" role="status">{rosterStatusText}</p>}<div className="ct-roster-actions"><button className="ct-button" disabled={isSendingTelegram} onClick={() => sendRosterToTelegram(true)}><ICONS.Send size={14} />{isSendingTelegram ? 'Отправляем…' : 'Отправить в TG'}</button><button className="ct-button" onClick={syncRosterToAllMonths}><ICONS.Layers size={14} />На все месяцы</button></div><small>«На все месяцы» заменяет состав остальных периодов текущим.</small></div>
+      <div className="ct-roster-tools"><h2><ICONS.Send size={17} />Отправка состава</h2><p>Автоотправка после 10:00 и 22:00 · Киев</p>{!rosterNeedsFix && rosterStatusText && <p className="ct-roster-all-good" role="status">{rosterStatusText}</p>}<div className="ct-roster-actions"><button className="ct-button" disabled={isSendingTelegram} onClick={() => sendRosterToTelegram(true)}><ICONS.Send size={14} />{isSendingTelegram ? 'Отправляем…' : 'Отправить в TG'}</button><button className="ct-button" onClick={syncRosterToAllMonths}><ICONS.Layers size={14} />На будущие месяцы</button></div><small>«На будущие месяцы» заменяет состав остальных периодов текущим.</small></div>
     </section>
 
     {editingCell && <RosterDialog title="Назначить оператора" close={closeAssignment} wide>
+      {assignmentError && <p className="ct-roster-notice is-error" role="alert">{assignmentError}</p>}
       <p className="ct-roster-dialog-subtitle">{editingCell.model} · {SHIFTS.find(s => s.type === editingCell.shift)?.label} · {SHIFTS.find(s => s.type === editingCell.shift)?.time}</p>
       {selectedAssignment && !showSwapList ? <>
-        <div className="ct-roster-current"><span className="ct-roster-avatar"><ICONS.User size={22} /></span><div><small>Текущий оператор</small><strong>{selectedAssignment.operator === 'СТАЖЕР' ? 'Имя не выбрано' : selectedAssignment.operator === 'ДЫРКА' ? 'Нет оператора' : selectedAssignment.operator}</strong><div className="ct-roster-cell-meta">{assessmentBadge(selectedAssignment.operator,editingCell.model)}{(selectedAssignment.isTrainee || selectedAssignment.operator === 'СТАЖЕР') && <span className="ct-roster-tag is-trainee">Стажёр</span>}</div></div></div>
+        <div className="ct-roster-current"><span className="ct-roster-avatar"><ICONS.User size={22} /></span><div><small>Текущий оператор</small><strong>{selectedAssignment.operator === 'СТАЖЕР' ? 'Имя не выбрано' : selectedAssignment.operator === 'ДЫРКА' ? 'Нет оператора' : selectedAssignment.operator}</strong><div className="ct-roster-cell-meta">{assessmentBadge(selectedAssignment.operator,editingCell.model)}{isRosterTrainee(state, selectedAssignment.operator) && <span className="ct-roster-tag is-trainee">Стажёр</span>}</div></div></div>
         <div className="ct-roster-choice-actions"><button className="ct-button ct-button-primary" onClick={() => setShowSwapList(true)}><ICONS.Transfer size={16} />Заменить оператора</button><button className="ct-button" disabled={selectedAssignment.operator === 'СТАЖЕР'} onClick={() => {setAssessmentTarget({operator:selectedAssignment.operator,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={16} />Поставить статус</button></div>
         <footer><button className="ct-button ct-roster-danger" onClick={clearCell}><ICONS.Close size={14} />Убрать из смены</button><button className="ct-button" onClick={closeAssignment}>Закрыть</button></footer>
       </> : <>
@@ -854,7 +726,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
             const days = operatorWorkingDays[op] || 0;
             const assignment = rosterEntries.find(e => e.shift === editingCell.shift && e.operator === op);
             const otherModels = assignment?.models.filter(m => m !== editingCell.model) || [];
-            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className="ct-roster-cell-meta">{days < 7 && <span className="ct-roster-tag is-trainee">Стажёр · {days}/7</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
+            return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">Стажёр · {days}/7</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
           })}
           {!operators.some(op => op !== 'ДЫРКА' && op.toLocaleLowerCase().includes(operatorSearch.trim().toLocaleLowerCase())) && <p className="ct-roster-empty-search">Операторы не найдены</p>}
         </div>
@@ -863,6 +735,15 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
 
     {assessmentTarget && <RosterDialog title="Статус оператора" close={() => setAssessmentTarget(null)}>
       <p className="ct-roster-dialog-subtitle">{assessmentTarget.operator} · {assessmentTarget.modelName || 'Общий статус'}</p>
+      { !['ДЫРКА','СТАЖЕР'].includes(assessmentTarget.operator) && <section className="ct-roster-internship">
+        <label><input type="checkbox" checked={isRosterTrainee(state, assessmentTarget.operator)} onChange={e => setInternship(assessmentTarget.operator, e.target.checked)} /> Проходит стажировку</label>
+        <p>Подтверждено рабочих дней: <strong>{operatorWorkingDays[assessmentTarget.operator] || 0}/7</strong>. Доходы не считаются подтверждением выхода.</p>
+        {isRosterTrainee(state, assessmentTarget.operator) && <><div className="ct-roster-actions"><input aria-label="Дата отработанного дня" type="date" value={workDate} max={kyivDate()} onChange={e => setWorkDate(e.target.value)} /><button className="ct-button" disabled={internshipDays(state,assessmentTarget.operator).includes(workDate)} onClick={() => markWorkDay(assessmentTarget.operator)}>Подтвердить день</button></div>
+        {(operatorWorkingDays[assessmentTarget.operator] || 0) >= 7 && <button className="ct-button" onClick={() => setInternship(assessmentTarget.operator,false)}>Завершить стажировку</button>}</>}
+        <div className="ct-roster-workdays">{internshipDays(state,assessmentTarget.operator).map(date => <button key={date} title="Отменить подтверждение дня" onClick={() => updateState(prev => { const removed=(prev.operatorWorkDays || []).filter(d=>d.operator===assessmentTarget.operator && d.date===date); return {...prev,operatorWorkDays:(prev.operatorWorkDays || []).filter(d=>!removed.includes(d)),deletedIds:[...prev.deletedIds,...removed.map(d=>d.id)]}; })}>{date} ×</button>)}</div>
+        {internshipError && <p role="alert">{internshipError}</p>}
+      </section>}
+
       <div className="ct-roster-assessments">{Object.entries(ASSESSMENT_META).map(([key,meta]) => {const active=(getAssessment(assessmentTarget.operator,assessmentTarget.modelName)?.status || 'none') === key;return <button key={key} aria-pressed={active} className={active ? 'is-selected' : ''} onClick={() => handleSetAssessment(active ? 'none' : key as OperatorStatus)}><span className={`ct-roster-tag is-${key}`}><meta.icon size={17} /></span><span>{key === 'none' ? 'Без отметки' : meta.label}</span>{active && <ICONS.Check size={16} />}</button>;})}</div><footer><button className="ct-button" onClick={() => setAssessmentTarget(null)}>Готово</button></footer>
     </RosterDialog>}
 
