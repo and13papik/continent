@@ -169,10 +169,10 @@ function CheckCard({check,accounts,snapshots,busy,change,copy}: {
       <div className="ct-mm-actions"><button type="button" className="ct-button" aria-expanded={link} disabled={busy} onClick={() => setLink(!link)}>Привязать рассылки</button>
         {!link && <button type="button" className="ct-button" disabled={busy} onClick={() => void change({status:'active'})}>Начать проверку</button>}</div>
       {link && <div className="ct-mm-check-link">
-        <div className="ct-mm-actions"><label>Тип рассылки<select value={campaignKind} onChange={event => {fetcher.current?.abort();setProgress(false);setCampaigns([]);setListError('');setChosen({control:'',test:''});setCampaignKind(event.target.value as CheckCampaignKind);}}><option value="mass">Обычная</option><option value="first">Первое сообщение</option></select></label>
+        <div className="ct-mm-actions"><label>Тип рассылки<select aria-label="Тип рассылки" value={campaignKind} onChange={event => {fetcher.current?.abort();setProgress(false);setCampaigns([]);setListError('');setChosen({control:'',test:''});setCampaignKind(event.target.value as CheckCampaignKind);}}><option value="mass">Обычная</option><option value="first">Первое сообщение</option></select></label>
           <button type="button" className="ct-button" disabled={busy || progress} onClick={() => void listCampaigns()}>{progress ? 'Загрузка…' : 'Загрузить недавние рассылки'}</button></div>
         {listError && <p role="status" className="ct-mm-muted">{listError}</p>}
-        {campaigns.length > 0 && <><div className="ct-mm-check-picker">{campaignSlots.map(slot => <label key={slot}>{slotName[slot]}<select value={chosen[slot]} onChange={event => setChosen({...chosen,[slot]:event.target.value})}>
+        {campaigns.length > 0 && <><div className="ct-mm-check-picker">{campaignSlots.map(slot => <label key={slot}>{slotName[slot]}<select aria-label={slotName[slot]} value={chosen[slot]} onChange={event => setChosen({...chosen,[slot]:event.target.value})}>
           <option value="">Выберите рассылку</option>{campaigns.map(row => <option key={row.id} value={row.id}>{displayTime(row.referenceAt)} · {row.price == null ? 'цена неизвестна' : omMoney(row.price)} · #{row.id}</option>)}
         </select></label>)}</div><p className="ct-mm-muted">Снимки делаются через 24 и 72 часа от времени кампании по OnlyMonster. Киев.</p>
         <button type="button" className="ct-button ct-button-primary" disabled={busy || !distinct} onClick={() => void change({status:'active',campaigns:{kind:campaignKind,...chosen}})}>Начать со снимками</button></>}
@@ -180,12 +180,12 @@ function CheckCard({check,accounts,snapshots,busy,change,copy}: {
     </>}
     {(check.status === 'active' || check.status === 'planned') && <details className="ct-mm-check-result"><summary>{check.status === 'planned' ? 'Остановить проверку' : 'Записать результат'}</summary>
       <label>Наблюдения<textarea value={result} maxLength={2000} rows={2} onChange={event => setResult(event.target.value)}/></label>
-      {check.status === 'active' && <label>Оценка<select value={outcome} onChange={event => setOutcome(event.target.value as CheckOutcome)}>{Object.entries(outcomes).map(([id,title]) => <option key={id} value={id}>{title}</option>)}</select></label>}
+      {check.status === 'active' && <label>Оценка<select aria-label="Оценка" value={outcome} onChange={event => setOutcome(event.target.value as CheckOutcome)}>{Object.entries(outcomes).map(([id,title]) => <option key={id} value={id}>{title}</option>)}</select></label>}
       <div className="ct-mm-actions">{check.status === 'active' && <button type="button" className="ct-button ct-button-primary" disabled={busy || !result.trim()} onClick={() => void change({status:'completed',result,outcome})}>Завершить проверку</button>}
         <button type="button" className="ct-button" disabled={busy || !result.trim()} onClick={() => void change({status:'stopped',result})}>Остановить</button></div>
     </details>}
     {check.status === 'completed' && check.outcome === 'promising' && targets.length > 0 && <div className="ct-mm-actions">
-      <label>Повторить на модели<select value={target} onChange={event => {setTarget(event.target.value);copyId.current = null;setCopied(false);}}><option value="">Выберите модель</option>{targets.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
+      <label>Повторить на модели<select aria-label="Повторить на модели" value={target} onChange={event => {setTarget(event.target.value);copyId.current = null;setCopied(false);}}><option value="">Выберите модель</option>{targets.map(row => <option value={row.id} key={row.id}>{row.name}</option>)}</select></label>
       <button type="button" className="ct-button" disabled={busy || !target || copied} onClick={async () => {copyId.current ??= crypto.randomUUID();setCopied(await copy(target,copyId.current));}}>{copied ? 'Кейс скопирован' : 'Скопировать кейс'}</button>
     </div>}
   </article>;
