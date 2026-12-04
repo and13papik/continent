@@ -1,4 +1,5 @@
 import type { AppState, ShiftType } from './types';
+import { isShiftReportModel } from './shiftReportModels.js';
 
 export const kyivDate = (now = new Date()) => new Intl.DateTimeFormat('en-CA', {timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
 
@@ -9,7 +10,11 @@ export function assignmentConflict(state: AppState, model: string, shift: ShiftT
   if (operator === 'ДЫРКА' || rows.some(e => e.periodId === period.id && e.shift === shift && e.operator === operator && e.models.includes(model))) return null;
   for (const p of state.accountingPeriods.filter(p => p.status === 'open' && p.startAt >= period.startAt)) {
     const models = new Set(rows.filter(e => e.periodId === p.id && e.shift === shift && e.operator === operator).flatMap(e => e.models).filter(m => m !== model));
-    if (models.size >= 2) return `${operator}: в периоде «${p.label}» уже назначены ${[...models].join(', ')}. Сначала освободите одну анкету. Состав не изменён.`;
+    if (models.size >= 2) {
+      const visible = [...models].filter(isShiftReportModel);
+      const assignments = visible.length === models.size ? visible.join(', ') : `${models.size} анкеты`;
+      return `${operator}: в периоде «${p.label}» уже назначены ${assignments}. Сначала освободите одну анкету. Состав не изменён.`;
+    }
   }
   return null;
 }

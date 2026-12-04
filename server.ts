@@ -34,7 +34,7 @@ async function startServer() {
   app.all('/api/auth', authHandler);
   app.use('/api', async (req, res, next) => {
     // Webhooks authenticate with their provider signature, never a dashboard cookie.
-    if (req.path === '/roster' && ['cron','webhook'].includes(String(req.query.action))) return next();
+    if (req.path === '/roster' && ['cron','remind','webhook'].includes(String(req.query.action))) return next();
     if (req.path === '/webhook' || req.path === '/onlymonster/webhook') return next();
     const ownerOnly = req.path.startsWith('/admin/') || req.path.startsWith('/integrations/');
     if (await requireSession(req, res, ownerOnly)) next();

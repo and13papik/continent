@@ -1,5 +1,6 @@
 import type { AppState, ShiftType } from './types';
 import { internshipDays, isRosterTrainee } from './rosterRules.js';
+import { isShiftReportModel } from './shiftReportModels.js';
 
 export const rosterShifts: {type:ShiftType;label:string;time:string}[] = [
   {type:'morning',label:'Утро',time:'08:00–14:00'}, {type:'day',label:'День',time:'14:00–20:00'},
@@ -7,12 +8,13 @@ export const rosterShifts: {type:ShiftType;label:string;time:string}[] = [
 ];
 
 /** One canonical representation for freshness checks and server rendering. */
-export function rosterSnapshot(state: AppState, periodId: string) {
+export function rosterSnapshot(state: AppState, periodId: string, {includeHiddenModels = false} = {}) {
   const period = state.accountingPeriods.find(p => p.id === periodId);
   if (!period) throw new Error('Период не найден');
   const entries = (state.rosterData || []).filter(r => r.periodId === periodId);
   const assessments = (state.operatorAssessments || []).filter(a => a.periodId === periodId);
-  const models = [...new Set([...(period.models || state.models), ...entries.flatMap(r => r.models)])];
+  const models = [...new Set([...(period.models || state.models), ...entries.flatMap(r => r.models)])]
+    .filter(model => includeHiddenModels || isShiftReportModel(model));
   const group = (model: string) => state.priorityModels?.includes(model) ? 0 : state.inactiveModels?.includes(model) ? 2 : 1;
   return {periodId, label:period.label, rows:models.sort((a,b) => group(a)-group(b)).map(model => ({model, group:group(model), cells:rosterShifts.map(shift => {
     const entry = entries.find(r => r.shift === shift.type && r.models.includes(model));

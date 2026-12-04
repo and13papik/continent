@@ -1,5 +1,5 @@
 import { json, readBody, requireSession } from './_lib/auth.js';
-import { deliverRoster, escapeHtml, latestDelivery, rosterDb, safeEqual, savedState, scheduledSlot, snapshotHash, telegram } from './_lib/roster-delivery.js';
+import { deliverRoster, escapeHtml, latestDelivery, matchesRosterSnapshot, remindAboutRoster, rosterDb, safeEqual, savedState, scheduledSlot, telegram } from './_lib/roster-delivery.js';
 import { renderRoster } from './_lib/roster-render.js';
 import {readRosterHistory} from './_lib/roster-history.js';
 import {rosterSnapshot} from '../rosterSnapshot.js';
@@ -9,9 +9,11 @@ export default async function handler(req:any,res:any) {
   const action=query.get('action') || 'status';
   try {
     if(action==='webhook') return await webhook(req,res);
-    if(action==='cron') {
+    if(action==='cron' || action==='remind') {
       if(req.method!=='GET') return json(res,405,{error:'Method not allowed'});
       if(!safeEqual(req.headers?.authorization,process.env.CRON_SECRET ? `Bearer ${process.env.CRON_SECRET}` : undefined)) return json(res,401,{error:'Unauthorized'});
+      res.setHeader('Cache-Control','no-store');
+      if(action==='remind') return json(res,200,await remindAboutRoster());
       const slot=scheduledSlot();
       if(!slot) return json(res,200,{success:true,skipped:'outside_schedule'});
       const hook=await telegram('getWebhookInfo',{});
@@ -35,10 +37,10 @@ export default async function handler(req:any,res:any) {
     if(action==='status' && req.method==='GET') {
       const periodId=query.get('periodId');
       if(periodId && !/^[\w:-]{1,150}$/.test(periodId)) return json(res,400,{error:'Некорректный период'});
-      const db=await rosterDb(),row=await latestDelivery(db,periodId || undefined);
+      const db=await rosterDb(),row=await latestDelivery(db,{periodId:periodId || undefined});
       let stale=false;
       let savedSnapshot:string|undefined;
-      if(row) {const state=await savedState(db);const exists=state.accountingPeriods.some(p=>p.id===row.period_id);stale=!exists || row.snapshot_hash!==snapshotHash(state,row.period_id);if(exists)savedSnapshot=JSON.stringify(rosterSnapshot(state,row.period_id));}
+      if(row) {const state=await savedState(db);stale=!matchesRosterSnapshot(state,row.period_id,row.snapshot_hash);if(state.accountingPeriods.some(p=>p.id===row.period_id))savedSnapshot=JSON.stringify(rosterSnapshot(state,row.period_id));}
       return json(res,200,{success:true,rosterState:row?{status:row.status,stale,needsFix:row.status==='needs_fix',actor:row.actor,createdAt:row.created_at,updatedAt:row.updated_at,periodId:row.period_id,source:row.request_key.startsWith('scheduled:')?'scheduled':'manual',savedSnapshot}:null});
     }
     if(action==='send' && req.method==='POST') {
@@ -74,10 +76,10 @@ async function webhook(req:any,res:any) {
   if(String(callback.message?.chat?.id)!==process.env.TELEGRAM_CHAT_ID) return answer('Сообщение из другого чата.');
   const allowed=(process.env.TELEGRAM_ROSTER_APPROVERS || '8679682362,6537516111').split(',').map(s=>s.trim());
   if(!allowed.includes(String(callback.from?.id))) return answer('Подтверждать состав могут только назначенные администраторы.');
-  const db=await rosterDb(),row=await latestDelivery(db);
+  const db=await rosterDb(),row=await latestDelivery(db,{publishedOnly:true});
   if(!row || row.id!==match[2] || row.message_id!==callback.message?.message_id) return answer('Это устаревший состав. Используйте последнее сообщение.');
   const state=await savedState(db);
-  if(!state.accountingPeriods.some(p=>p.id===row.period_id) || row.snapshot_hash!==snapshotHash(state,row.period_id)) return answer('Состав уже изменён на сайте. Отправьте актуальный снимок.');
+  if(!matchesRosterSnapshot(state,row.period_id,row.snapshot_hash)) return answer('Состав уже изменён на сайте. Отправьте актуальный снимок.');
   const target=match[1]==='ok'?'ok':'needs_fix';
   if(row.status!=='pending_approval' && row.status!==target) return answer('Ответ уже принят. Для изменения отправьте новый состав.');
   const actor=String(callback.from?.first_name || callback.from?.username || 'Администратор').slice(0,80);

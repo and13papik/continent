@@ -48,6 +48,10 @@
       "schedule": "0 20 * * *"
     },
     {
+      "path": "/api/roster?action=remind",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/onlymonster/model-checks?action=collect",
       "schedule": "15 * * * *"
     }
