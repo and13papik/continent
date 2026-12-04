@@ -99,7 +99,9 @@ export function summarizeModelPortfolio(report: ModelPortfolio) {
   };
 }
 
-export function modelPpvDrivers(report: ModelPriceReport) {
+type PpvInput = Pick<ModelPriceReport,'partial'|'unknownAmounts'|'currentPrices'|'previousPrices'|'audience'|'previousAudience'>;
+
+function modelPpvDrivers(report: PpvInput) {
   if (report.partial || report.unknownAmounts > 0) return null;
   const totals = (rows: PriceBucket[], audience: ModelAudienceSales | null) => {
     const count = rows.reduce((sum,row) => sum+row.count,0);
@@ -107,6 +109,41 @@ export function modelPpvDrivers(report: ModelPriceReport) {
     return {count,gross,check:count ? gross/count : null,buyers:audience?.buyers ?? null,frequency:audience?.purchasesPerBuyer ?? null};
   };
   return {current:totals(report.currentPrices,report.audience),previous:totals(report.previousPrices,report.previousAudience)};
+}
+
+type PpvFactor = 'buyers' | 'frequency' | 'count' | 'check' | 'activity';
+
+export function modelPpvContribution(report: PpvInput) {
+  const data = modelPpvDrivers(report);
+  if (!data) return null;
+  const {current,previous} = data;
+  const change = Math.round((current.gross-previous.gross)*100);
+  const smallSample = Math.min(current.count,previous.count) < 10;
+  if (current.check === null || previous.check === null) {
+    const factors: {key:PpvFactor;amount:number}[] = change ? [{key:'activity',amount:change/100}] : [];
+    return {...data,delta:change/100,factors,smallSample};
+  }
+  const completeAudience = (item: typeof current) => item.buyers !== null && item.buyers > 0 && item.frequency !== null
+    && Math.abs(item.buyers*item.frequency-item.count) < 0.000001;
+  const useAudience = completeAudience(current) && completeAudience(previous);
+  const from = useAudience ? [previous.buyers!,previous.frequency!,previous.check] : [previous.count,previous.check];
+  const to = useAudience ? [current.buyers!,current.frequency!,current.check] : [current.count,current.check];
+  const names: PpvFactor[] = useAudience ? ['buyers','frequency','check'] : ['count','check'];
+  // Average the marginal effects over all replacement orders so overlapping changes are shared.
+  const orders = useAudience ? [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]] : [[0,1],[1,0]];
+  const effects = names.map(() => 0);
+  for (const order of orders) {
+    const values = [...from];
+    for (const index of order) {
+      const before = values.reduce((total,value) => total*value,1);
+      values[index] = to[index];
+      effects[index] += (values.reduce((total,value) => total*value,1)-before)/orders.length;
+    }
+  }
+  const cents = effects.map(value => Math.round(value*100));
+  const largest = effects.reduce((best,value,index) => Math.abs(value)>Math.abs(effects[best]) ? index : best,0);
+  cents[largest] += change-cents.reduce((total,value) => total+value,0);
+  return {...data,delta:change/100,factors:names.map((key,i) => ({key,amount:cents[i]/100})),smallSample};
 }
 
 export function revenueChanges(current: ModelValues, previous: ModelValues) {

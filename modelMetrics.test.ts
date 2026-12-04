@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modelMonthToDateWindows, modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
-import { summarizeModelPortfolio, type ModelValues } from './modelMetrics';
+import { modelPpvContribution, summarizeModelPortfolio, type ModelAudienceSales, type ModelValues } from './modelMetrics';
 import { loadMassCampaignPage, loadModelCampaigns } from './api/_lib/model-campaigns';
 import handler from './api/onlymonster/analytics';
 
@@ -48,6 +48,30 @@ describe('model metrics', () => {
       ],
     });
     expect(report).toMatchObject({net:500,available:2,compared:1,daily:10,previousDaily:10,delta:-10,drops:[{id:'1'}]});
+  });
+
+  it('splits PPV revenue change into buyer count, repeat purchase frequency, and price without losing cents', () => {
+    const audience = (buyers:number,purchasesPerBuyer:number): ModelAudienceSales => ({
+      buyers,purchasesPerBuyer,repeatBuyerShare:null,topThreeGrossShare:null,firstPrices:[],
+    });
+    const report = {
+      partial:false,unknownAmounts:0,
+      currentPrices:[{count:24,gross:288.01}],previousPrices:[{count:20,gross:200}],
+      audience:audience(8,3),previousAudience:audience(10,2),
+    };
+    const result = modelPpvContribution(report)!;
+    expect(result.delta).toBe(88.01);
+    expect(result.factors).toMatchObject([
+      {key:'buyers',amount:expect.any(Number)},{key:'frequency',amount:expect.any(Number)},{key:'check',amount:expect.any(Number)},
+    ]);
+    expect(result.factors[0].amount).toBeLessThan(0);
+    expect(result.factors[1].amount).toBeGreaterThan(0);
+    expect(result.factors[2].amount).toBeGreaterThan(0);
+    expect(result.factors.reduce((sum,row) => sum+Math.round(row.amount*100),0)).toBe(8801);
+    expect(modelPpvContribution({...report,audience:null})?.factors.map(row=>row.key)).toEqual(['count','check']);
+    expect(modelPpvContribution({...report,previousPrices:[]})?.factors).toEqual([{key:'activity',amount:288.01}]);
+    expect(modelPpvContribution({...report,unknownAmounts:1})).toBeNull();
+    expect(modelPpvContribution({...report,partial:true})).toBeNull();
   });
 
   it('resumes ordinary campaign history with stable keys and keeps each date window independent', async () => {
