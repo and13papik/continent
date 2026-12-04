@@ -40,9 +40,10 @@ afterEach(() => {act(() => renderer.unmount());vi.useRealTimers();vi.unstubAllGl
 
 describe('roster assignment edits preserve unrelated history', () => {
   it('filters complete and vacant models without changing the saved roster',async()=>{
-    act(()=>renderer.unmount());state.models=['Model','Full','Inactive'];state.accountingPeriods[0].models=state.models;
+    act(()=>renderer.unmount());state.models=['Model','Full','Inactive','ЛЕВАЯ'];state.accountingPeriods[0].models=state.models;
     state.inactiveModels=['Inactive'];
     for(const shift of ['morning','day','evening','night'] as const) state.rosterData!.push({...entry(shift,'period',['Full']),shift});
+    state.rosterData!.push(entry('hidden','period',['ЛЕВАЯ'],'Other'));
     state.operatorAssessments=[{id:'assessment',operator:'Admin',periodId:'period',modelName:'Full',status:'replace',updatedAt:''}];
     const before=structuredClone(state);
     await act(async()=>{renderer=TestRenderer.create(<Harness/>,{createNodeMock:element=>element.type==='dialog'?{showModal(){},close(){}}:null});});

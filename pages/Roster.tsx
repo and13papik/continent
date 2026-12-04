@@ -1,5 +1,6 @@
 import RosterHistory from '../components/RosterHistory';
 import { rosterSnapshot } from '../rosterSnapshot';
+import { isShiftReportModel } from '../shiftReportModels';
 import { assignmentConflict, confirmWorkDay, internshipDays, isRosterTrainee, kyivDate } from '../rosterRules';
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
@@ -211,16 +212,17 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const allModels = useMemo(() => {
     const periodModels = currentPeriod?.models || state.models;
     const modelsWithAssignments = rosterEntries.flatMap(e => e.models || []);
-    return Array.from(new Set([...periodModels, ...modelsWithAssignments]));
+    return Array.from(new Set([...periodModels, ...modelsWithAssignments])).filter(isShiftReportModel);
   }, [currentPeriod?.models, state.models, rosterEntries]);
   
   // Available models are those in state.models but not in currentPeriod.models
   const availableModels = useMemo(() => {
     if (!currentPeriod?.models) return [];
-    return state.models.filter(m => !currentPeriod.models?.includes(m));
+    return state.models.filter(m => isShiftReportModel(m) && !currentPeriod.models?.includes(m));
   }, [state.models, currentPeriod?.models]);
 
   const addModelToPeriod = (modelName: string) => {
+    if (!isShiftReportModel(modelName)) return;
     if (updateState(prev => {
       const activeP = prev.accountingPeriods.find(p => p.id === prev.selectedPeriodId);
       if (!activeP) return prev;
@@ -638,8 +640,8 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
   const filledSlots = activeModels.reduce((sum, model) => sum + SHIFTS.filter(shift => isNamed(getAssignment(model, shift.type))).length, 0);
   const totalSlots = activeModels.length * SHIFTS.length;
   const staffedModels = activeModels.filter(model => SHIFTS.every(shift => isNamed(getAssignment(model, shift.type)))).length;
-  const assignedOperators = new Set(rosterEntries.filter(isNamed).map(entry => entry.operator)).size;
-  const replacements = currentAssessments.filter(a => a.status === 'replace');
+  const assignedOperators = new Set(rosterEntries.filter(entry => isNamed(entry) && entry.models.some(isShiftReportModel)).map(entry => entry.operator)).size;
+  const replacements = currentAssessments.filter(a => a.status === 'replace' && (!a.modelName || isShiftReportModel(a.modelName)));
   const selectedAssignment = editingCell ? getAssignment(editingCell.model, editingCell.shift) : undefined;
   const closeAssignment = () => { setEditingCell(null); setShowSwapList(false); setOperatorSearch(''); setAssignmentError(''); };
   const shiftIcons = [Sunrise, Sun, Sunset, Moon, Info];
@@ -680,10 +682,10 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           const assignment = getAssignment(model, shift.type);
           const gap = assignment?.operator === 'ДЫРКА';
           const legacy = assignment?.operator === 'СТАЖЕР';
-          const days = assignment ? operatorWorkingDays[assignment.operator] || 0 : 0;
+          const linkedModels = assignment?.models.filter(isShiftReportModel) || [];
           const trainee = assignment && !gap && (legacy || isRosterTrainee(state, assignment.operator));
           return <td key={shift.type}><button className={`ct-roster-cell ${gap || legacy ? 'is-gap' : assignment ? 'is-assigned' : 'is-empty'}`} aria-label={`${model}, ${shift.label}: ${legacy ? 'Выбрать имя' : gap ? 'Нет оператора' : assignment?.operator || 'Назначить оператора'}`} onClick={() => {setShowSwapList(false);setOperatorSearch('');setEditingCell({model,shift:shift.type});}}>
-            {assignment ? <><strong>{gap ? <><ICONS.Penalty size={14} />Нет оператора</> : legacy ? 'Выбрать имя' : assignment.operator}</strong><span className="ct-roster-cell-meta">{trainee && <span className="ct-roster-tag is-trainee"><ICONS.Internship size={12} />{internshipLabel(assignment.operator)}</span>}{!gap && assessmentBadge(assignment.operator, model)}{!gap && assignment.models.length > 1 && <span className="ct-roster-linked" title={assignment.models.join(', ')}><ICONS.Layers size={11} />{assignment.models.length}</span>}</span></> : <><ICONS.Plus size={16} /><span>Назначить</span></>}
+            {assignment ? <><strong>{gap ? <><ICONS.Penalty size={14} />Нет оператора</> : legacy ? 'Выбрать имя' : assignment.operator}</strong><span className="ct-roster-cell-meta">{trainee && <span className="ct-roster-tag is-trainee"><ICONS.Internship size={12} />{internshipLabel(assignment.operator)}</span>}{!gap && assessmentBadge(assignment.operator, model)}{!gap && linkedModels.length > 1 && <span className="ct-roster-linked" title={linkedModels.join(', ')}><ICONS.Layers size={11} />{linkedModels.length}</span>}</span></> : <><ICONS.Plus size={16} /><span>Назначить</span></>}
           </button></td>;
         })}
       </tr>;
@@ -745,7 +747,7 @@ const Roster: React.FC<RosterProps> = ({ state, updateState }) => {
           {operators.filter(op => op !== 'ДЫРКА' && op.toLocaleLowerCase().includes(operatorSearch.trim().toLocaleLowerCase())).map(op => {
             const days = operatorWorkingDays[op] || 0;
             const assignedModels = [...new Set(rosterEntries.filter(e => e.shift === editingCell.shift && e.operator === op).flatMap(e=>e.models))];
-            const otherModels = assignedModels.filter(m=>m!==editingCell.model);
+            const otherModels = assignedModels.filter(m=>m!==editingCell.model && isShiftReportModel(m));
             const capacity=assignedModels.length;
             return <div className="ct-roster-picker-item" key={op}><button className={`ct-roster-pick ${selectedAssignment?.operator === op ? 'is-selected' : ''}`} onClick={() => handleAssign(op)}><span className="ct-roster-avatar">{op.replace('@','').slice(0,2).toLocaleUpperCase()}</span><span><strong>{op}</strong><small>{otherModels.length ? otherModels.join(' · ') : 'Свободен в этой смене'}</small><span className={`ct-roster-capacity ${capacity>=2?'is-full':capacity?'is-partial':'is-free'}`}>{capacity>=2?`${capacity} анкеты · лимит`:capacity?'1 анкета · есть место':'Свободен · 0 из 2'}</span><span className="ct-roster-cell-meta">{isRosterTrainee(state, op) && <span className="ct-roster-tag is-trainee">{internshipLabel(op)}</span>}{assessmentBadge(op,editingCell.model)}</span></span></button><button className="ct-roster-picker-status" title="Поставить статус" aria-label={`Статус: ${op}`} onClick={() => {setAssessmentTarget({operator:op,modelName:editingCell.model});closeAssignment();}}><ICONS.Star size={15} /></button></div>;
           })}

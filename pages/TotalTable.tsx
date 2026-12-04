@@ -6,6 +6,7 @@ import { AppState, DailyTotalEntry, ShiftData } from '../types';
 import { ICONS } from '../constants';
 import { dateInPeriod, dynamicShiftGoal, ensurePlannedTableRows, periodPlans, tableDateForPeriod } from '../monthSetup';
 import { monthKey } from '../accountingPeriods';
+import { isShiftReportModel } from '../shiftReportModels';
 import { Link } from 'react-router-dom';
 import { Moon, Sunrise, Sun, Sunset } from 'lucide-react';
 import './TotalTable.css';
@@ -54,7 +55,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
   const entriesForDate = useMemo(() => {
     const hidden = new Set((state.inactiveModels || []).map(model => model.trim()));
     // Retain already entered rows even if a plan is later cleared.
-    return (state.totalTableEntries || []).filter(row => row.date === selectedDate && row.periodId === activePeriodId && !hidden.has(row.modelName.trim()));
+    return (state.totalTableEntries || []).filter(row => row.date === selectedDate && row.periodId === activePeriodId && isShiftReportModel(row.modelName) && !hidden.has(row.modelName.trim()));
   }, [state.totalTableEntries, selectedDate, activePeriodId, state.inactiveModels]);
 
   useEffect(() => {
@@ -100,7 +101,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (!confirm('Применить текущие цели из этой таблицы КО ВСЕМ дням (существующим и будущим)?')) return;
     
     if (updateState(prev => {
-      const currentDateEntries = (prev.totalTableEntries || []).filter(e => e.periodId === activePeriodId && e.date === selectedDate);
+      const currentDateEntries = (prev.totalTableEntries || []).filter(e => e.periodId === activePeriodId && e.date === selectedDate && isShiftReportModel(e.modelName));
       const newDefaults: Record<string, any> = { ...currentGoals };
       
       currentDateEntries.forEach(e => {
@@ -115,7 +116,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
       // Также обновляем цели во ВСЕХ существующих записях таблицы
       const updatedTotalEntries = (prev.totalTableEntries || []).map(e => {
         const def = newDefaults[e.modelName];
-        if (!def || e.periodId !== activePeriodId) return e;
+        if (!def || e.periodId !== activePeriodId || !isShiftReportModel(e.modelName)) return e;
         return {
           ...e,
           night: { ...e.night, goal: def.night },
@@ -141,7 +142,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (updateState(prev => ({
       ...prev,
       totalTableEntries: (prev.totalTableEntries || []).map(e => {
-        if (e.periodId !== activePeriodId || e.date !== selectedDate) return e;
+        if (e.periodId !== activePeriodId || e.date !== selectedDate || !isShiftReportModel(e.modelName)) return e;
         const goals = getDynamicGoal(e.modelName, selectedDate);
         if (goals === null) return e;
         return {
@@ -192,7 +193,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
 
   const handleAddModel = () => {
     const name = prompt('Введите имя анкеты:');
-    if (!name) return;
+    if (!name || !isShiftReportModel(name)) return;
     const goals = getLastKnownGoals(name, selectedDate);
     const targetPeriodId = activePeriodId;
     const deterministicId = `entry-custom-${selectedDate}-${name.replace(/\s+/g, '-').toLowerCase()}-${Date.now()}`;
@@ -220,7 +221,7 @@ const TotalTable: React.FC<{ state: AppState; updateState: (updater: (prev: AppS
     if (updateState(prev => ({
       ...prev,
       totalTableEntries: (prev.totalTableEntries || []).map(e => 
-        (e && e.periodId === activePeriodId && e.date === selectedDate) ? {
+        (e && e.periodId === activePeriodId && e.date === selectedDate && isShiftReportModel(e.modelName)) ? {
           ...e,
           updatedAt: now,
           night: { ...(e.night || {}), balance: undefined as any },
