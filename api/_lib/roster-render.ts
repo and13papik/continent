@@ -1,6 +1,7 @@
 import { Resvg } from '@resvg/resvg-js';
 import { join } from 'node:path';
 import { rosterShifts, rosterSnapshot } from '../../rosterSnapshot.js';
+import { rosterTraineeLabel } from '../../rosterRules.js';
 import type { AppState } from '../../types.js';
 
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
@@ -21,8 +22,9 @@ export function rosterSvg(state: AppState, periodId: string) {
     svg+=text(30,y+36,row.model.slice(0,23),18);
     row.cells.forEach((cell,i)=>{
       const gap=!cell.operator || cell.operator==='ДЫРКА';
-      svg+=text(284+i*277,y+27,gap?'Нужен оператор':cell.operator.slice(0,25),16,gap?'#be3152':'#273343');
-      const detail=[cell.trainee?(cell.internshipConfirmed?`Стажёр · ${cell.days}/7`:'Проверить стажировку'):'',labels[cell.status] || ''].filter(Boolean).join(' · ');
+      const operatorLabel = gap ? 'Нужен оператор' : cell.operator==='СТАЖЕР' ? 'Выбрать имя' : cell.operator.slice(0,25);
+      svg+=text(284+i*277,y+27,operatorLabel,16,gap?'#be3152':'#273343');
+      const detail=[cell.trainee?rosterTraineeLabel(cell.days):'',labels[cell.status] || ''].filter(Boolean).join(' · ');
       svg+=text(284+i*277,y+49,detail,12,cell.status==='replace'?'#be3152':'#7963cc');
     });
   });

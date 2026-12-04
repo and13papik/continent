@@ -5,11 +5,12 @@ import { renderRoster } from './roster-render.js';
 import type { AppState } from '../../types.js';
 
 export const safeEqual = (a: unknown,b: string | undefined) => typeof a==='string' && !!b && Buffer.byteLength(a)===Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a),Buffer.from(b));
-export const snapshotHash = (state:AppState,periodId:string,includeHiddenModels=false) => createHash('sha256').update(JSON.stringify(rosterSnapshot(state,periodId,{includeHiddenModels}))).digest('hex');
+export const snapshotHash = (state:AppState,periodId:string,options?:Parameters<typeof rosterSnapshot>[2]) => createHash('sha256').update(JSON.stringify(rosterSnapshot(state,periodId,options))).digest('hex');
 export const matchesRosterSnapshot = (state:AppState, periodId:string, hash:string) =>
   state.accountingPeriods.some(p=>p.id===periodId) &&
-  // Keep the buttons usable on messages published before the hidden account was removed from the report.
-  (hash===snapshotHash(state,periodId) || hash===snapshotHash(state,periodId,true));
+  // Keep the buttons usable on messages posted with previous report layouts.
+  (hash===snapshotHash(state,periodId) || hash===snapshotHash(state,periodId,{includeUnverifiedInternships:true}) ||
+    hash===snapshotHash(state,periodId,{includeHiddenModels:true,includeUnverifiedInternships:true}));
 export const escapeHtml = (s:string) => s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]!));
 const confirmationNote = '<b>Важно отмечать актуальность состава.</b> Он меняется каждый день, и по нему мы видим, на какие смены нужно искать кандидатов.';
 const reminderRecipients = '<a href="tg://user?id=8679682362">@adm_viksi_viii</a> <a href="tg://user?id=6537516111">@adm_rctr</a>';

@@ -3,7 +3,7 @@ import {fixture} from './syncTestFixtures';
 import {rosterSnapshot} from './rosterSnapshot';
 import {deliverRoster,remindAboutRoster,scheduledSlot,snapshotHash} from './api/_lib/roster-delivery';
 import handler from './api/roster';
-import {renderRoster} from './api/_lib/roster-render';
+import {renderRoster,rosterSvg} from './api/_lib/roster-render';
 import type {AppState} from './types';
 
 let state:AppState, rows:any[], sends:number;
@@ -107,12 +107,30 @@ describe('Telegram roster delivery',()=>{
     await remindAboutRoster(new Date('2026-10-15T10:30:00Z'));
     expect(messages()[1].reply_parameters.message_id).toBe(124);
   });
-  it('hides the special model from new snapshots and accepts legacy posted snapshots',async()=>{
+  it.each([false,true])('accepts old snapshots with legacy trainee flags (hidden model included: %s)',async includeHiddenModels=>{
     state.accountingPeriods[0].models=['Model',' Левая '];
+    state.rosterData=[{id:'older',periodId:state.selectedPeriodId,date:'monthly',shift:'morning',operator:'Admin',models:['Model'],createdAt:'',isTrainee:true}];
     expect(rosterSnapshot(state,state.selectedPeriodId).rows.map(row=>row.model)).toEqual(['Model']);
     await deliverRoster(input());
-    rows[0].snapshot_hash=snapshotHash(state,state.selectedPeriodId,true);
+    const previousHash=snapshotHash(state,state.selectedPeriodId,{includeHiddenModels,includeUnverifiedInternships:true});
+    expect(rows[0].snapshot_hash).not.toBe(previousHash);
+    rows[0].snapshot_hash=previousHash;
     await handler(approval(rows[0]),{});expect(rows[0].status).toBe('ok');
+  });
+  it('shows active trainee progress and an unnamed shift only in their own cells',()=>{
+    const assignment={periodId:state.selectedPeriodId,date:'monthly',models:['Model'],createdAt:'',isTrainee:true};
+    state.rosterData=[
+      {...assignment,id:'old',shift:'morning',operator:'Admin'},
+      {...assignment,id:'new',shift:'day',operator:'New'},
+      {...assignment,id:'unassigned',shift:'night',operator:'СТАЖЕР'},
+    ];
+    state.operatorInternships=[{id:'new',operator:'New',active:true,updatedAt:''}];
+    const cells=rosterSnapshot(state,state.selectedPeriodId).rows[0].cells;
+    expect(cells.filter(cell=>cell.trainee).map(cell=>cell.operator)).toEqual(['New']);
+    const svg=rosterSvg(state,state.selectedPeriodId);
+    expect(svg).toContain('Выбрать имя');
+    expect(svg).not.toContain('Проверить стажировку');
+    expect(svg.match(/Стажёр · 0\/7/g)).toHaveLength(1);
   });
   it('renders actual saved roster with bundled Cyrillic font',()=>{
     state.models=['Анкета'];state.accountingPeriods[0].models=['Анкета'];

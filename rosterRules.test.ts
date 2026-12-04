@@ -26,6 +26,18 @@ describe('roster safeguards',()=>{
     expect(adminView(state).operatorWorkDays).toHaveLength(7);
     expect(state.incomeData).toEqual(fixture().incomeData);
   });
+  it('ignores a carried-over trainee flag unless there are confirmed days or an explicit active status',()=>{
+    let state=fixture();
+    state.rosterData=[{id:'cloned',periodId:'period',date:'monthly',shift:'day',operator:'Admin',models:['Model'],createdAt:'',isTrainee:true}];
+    expect(isRosterTrainee(state,'Admin')).toBe(false);
+    expect(isRosterTrainee(state,'СТАЖЕР')).toBe(false);
+    state=confirmWorkDay(state,'Admin','2026-10-01',new Date('2026-10-08'));
+    expect(isRosterTrainee(state,'Admin')).toBe(true);
+    state.operatorInternships=[{id:'finished',operator:'Admin',active:false,updatedAt:''},{id:'started',operator:'New',active:true,updatedAt:''}];
+    expect(isRosterTrainee(state,'Admin')).toBe(false);
+    expect(isRosterTrainee(state,'New')).toBe(true);
+    expect(internshipDays(state,'Admin')).toEqual(['2026-10-01']);
+  });
   it('rejects future and impossible dates',()=>{
     for(const date of ['2026-02-30','2026-10-09','yesterday']) expect(()=>confirmWorkDay(fixture(),'A',date,new Date('2026-10-08T10:00:00Z'))).toThrow();
   });

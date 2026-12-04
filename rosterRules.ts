@@ -23,11 +23,17 @@ export function internshipDays(state: AppState, operator: string): string[] {
   return [...new Set((state.operatorWorkDays || []).filter(d => d.operator === operator).map(d => d.date))].sort();
 }
 
-export function isRosterTrainee(state: AppState, operator: string): boolean {
+export function isRosterTrainee(state: AppState, operator: string, includeUnverifiedInternships = false): boolean {
+  if (!includeUnverifiedInternships && (!operator || operator === 'СТАЖЕР' || operator === 'ДЫРКА')) return false;
   const explicit = state.operatorInternships?.find(r => r.operator === operator);
   if (explicit) return explicit.active;
-  return operator === 'СТАЖЕР' || (state.rosterData || []).some(r => r.periodId === state.selectedPeriodId && r.operator === operator && r.isTrainee);
+  if (operator === 'СТАЖЕР') return true;
+  // An old assignment flag alone can be carried across months long after onboarding.
+  return (includeUnverifiedInternships || !!state.operatorWorkDays?.some(day => day.operator === operator)) &&
+    (state.rosterData || []).some(r => r.periodId === state.selectedPeriodId && r.operator === operator && r.isTrainee);
 }
+
+export const rosterTraineeLabel = (days: number) => `Стажёр · ${days}/7`;
 
 export function confirmWorkDay(state: AppState, operator: string, date: string, now = new Date()): AppState {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date || date > kyivDate(now)) throw new Error('Выберите существующую дату не позже сегодняшней.');

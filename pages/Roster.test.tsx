@@ -39,6 +39,21 @@ beforeEach(async () => {
 afterEach(() => {act(() => renderer.unmount());vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe('roster assignment edits preserve unrelated history', () => {
+  it('does not show carried-over trainee flags and lets an admin start and stop internship tracking',async()=>{
+    act(()=>renderer.unmount());state.rosterData![0].isTrainee=true;
+    await act(async()=>{renderer=TestRenderer.create(<Harness/>,{createNodeMock:element=>element.type==='dialog'?{showModal(){},close(){}}:null});});
+    const cell=()=>renderer.root.findByProps({'aria-label':'Model, Утро: Admin'});
+    const labels=()=>cell().findAllByType('span').filter(node=>node.props.className?.includes('is-trainee'));
+    expect(labels()).toHaveLength(0);
+    act(()=>cell().props.onClick());act(()=>button('Поставить статус').props.onClick());
+    const status=()=>renderer.root.findByProps({type:'checkbox'});
+    expect(status().props.checked).toBe(false);
+    act(()=>status().props.onChange({target:{checked:true}}));
+    expect(labels()[0].children).toContain('Стажёр · 0/7');
+    act(()=>status().props.onChange({target:{checked:false}}));
+    expect(labels()).toHaveLength(0);
+    expect(state.rosterData![0].isTrainee).toBe(true);
+  });
   it('filters complete and vacant models without changing the saved roster',async()=>{
     act(()=>renderer.unmount());state.models=['Model','Full','Inactive','ЛЕВАЯ'];state.accountingPeriods[0].models=state.models;
     state.inactiveModels=['Inactive'];

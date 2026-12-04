@@ -8,18 +8,20 @@ export const rosterShifts: {type:ShiftType;label:string;time:string}[] = [
 ];
 
 /** One canonical representation for freshness checks and server rendering. */
-export function rosterSnapshot(state: AppState, periodId: string, {includeHiddenModels = false} = {}) {
+export function rosterSnapshot(state: AppState, periodId: string, {includeHiddenModels = false, includeUnverifiedInternships = false} = {}) {
   const period = state.accountingPeriods.find(p => p.id === periodId);
   if (!period) throw new Error('Период не найден');
   const entries = (state.rosterData || []).filter(r => r.periodId === periodId);
   const assessments = (state.operatorAssessments || []).filter(a => a.periodId === periodId);
   const models = [...new Set([...(period.models || state.models), ...entries.flatMap(r => r.models)])]
     .filter(model => includeHiddenModels || isShiftReportModel(model));
+  const periodState = {...state, selectedPeriodId:periodId};
   const group = (model: string) => state.priorityModels?.includes(model) ? 0 : state.inactiveModels?.includes(model) ? 2 : 1;
   return {periodId, label:period.label, rows:models.sort((a,b) => group(a)-group(b)).map(model => ({model, group:group(model), cells:rosterShifts.map(shift => {
     const entry = entries.find(r => r.shift === shift.type && r.models.includes(model));
     const operator = entry?.operator || '';
     const assessment = assessments.find(a => a.operator === operator && a.modelName === model) || assessments.find(a => a.operator === operator && !a.modelName);
-    return {operator, status:assessment?.status || 'none', trainee:isRosterTrainee({...state,selectedPeriodId:periodId},operator), internshipConfirmed:!!state.operatorInternships?.some(r=>r.operator===operator) || internshipDays(state,operator).length>0, days:internshipDays(state,operator).length};
+    const days = internshipDays(state,operator).length;
+    return {operator, status:assessment?.status || 'none', trainee:isRosterTrainee(periodState,operator,includeUnverifiedInternships), internshipConfirmed:!!state.operatorInternships?.some(r=>r.operator===operator) || days>0, days};
   })}))};
 }
