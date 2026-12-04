@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkpointStatus, checkSnapshotRates, canMoveModelCheck } from './modelChecks';
+import { checkpointStatus, checkSnapshotRates, compareCheckSnapshots, canMoveModelCheck, type CheckSnapshot } from './modelChecks';
 import { modelCheckCampaignRef, modelCheckCounters } from './api/_lib/model-check-campaigns';
 import handler from './api/onlymonster/model-checks';
 
@@ -60,4 +60,16 @@ it('uses the scheduled time when available, excludes future sends and keeps unkn
   expect(checkSnapshotRates(stats!)).toEqual({opens:32.5,buys:3.75,gross:75});
   expect(modelCheckCounters(campaign,'first')?.opened).toBeNull();
   expect(modelCheckCounters({...campaign,stats:{...campaign.stats,sent_messages_count:0}},'mass')).toBeNull();
+});
+
+it('compares samples normalized by sends and leaves deltas blank without matched checkpoints', () => {
+  const control: CheckSnapshot = {check_id:'same',slot:'control',hours:24,sampled_at:'2026-12-03',sent:200,purchased:20,opened:null,gross:120};
+  const test: CheckSnapshot = {...control,slot:'test',sent:100,purchased:14,gross:100};
+  expect(compareCheckSnapshots(control,test)).toMatchObject({
+    status:'available',purchaseDelta:-6,rateDelta:4,grossDelta:40,
+  });
+  expect(compareCheckSnapshots(control,{...test,sent:80})).toMatchObject({status:'small'});
+  expect(compareCheckSnapshots({...control,purchased:1},{...test,purchased:1})).toMatchObject({status:'small'});
+  expect(compareCheckSnapshots(control,{...test,hours:72})).toMatchObject({status:'incomplete',purchaseDelta:null,rateDelta:null,grossDelta:null});
+  expect(compareCheckSnapshots(undefined,test)).toMatchObject({status:'incomplete',testRates:{gross:100},grossDelta:null});
 });

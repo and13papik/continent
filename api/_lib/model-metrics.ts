@@ -5,6 +5,7 @@ import { getKyivDateStr, kyivWallTimeToUTC } from './shifts.js';
 import { offsetShiftDate } from '../../operatorHistory.js';
 import { modelFields, offsetModelMonth, priceBands, type DailyModelSales, type ModelAccount, type ModelAudienceSales, type ModelCampaignReport, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelValues } from '../../modelMetrics.js';
 import { loadMassCampaignPage, loadModelCampaigns } from './model-campaigns.js';
+import { attentionHistoryWeeks, attentionRecentDays, evaluateModelAttention, type ModelAttentionReport } from '../../modelAttention.js';
 
 type Account = ModelAccount & {platformId: string};
 type Transaction = {id: string; amount: number | null; type: string; status: string; timestamp: string; fanId?: string};
@@ -14,6 +15,8 @@ const kyivDay = new Intl.DateTimeFormat('en-CA', {timeZone: 'Europe/Kyiv', year:
 const accountCache = new Map<string, {at: number; value: Account[]}>();
 const reports = new Map<string, {at: number; value: ModelReport}>();
 const flights = new Map<string, Promise<ModelReport>>();
+const attentionReports = new Map<string, {at:number;value:ModelAttentionReport}>();
+const attentionFlights = new Map<string, Promise<ModelAttentionReport>>();
 
 function amount(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -273,6 +276,57 @@ async function priceReport(account: Account, current: ModelWindow, previous: Mod
   return {success: true, current: modelPeriod(current), previous: modelPeriod(previous), ...summary,
     audience: partial ? null : summary.audience, previousAudience: partial ? null : summary.previousAudience,
     partial, generatedAt: new Date().toISOString()};
+}
+
+async function buildAttention(today: string, token: string, identity: string): Promise<ModelAttentionReport> {
+  const deadline = Date.now()+38000;
+  const accounts = await loadAccounts(token,identity,deadline);
+  const middle = offsetShiftDate(today,-attentionRecentDays);
+  const current = makeWindow(middle,today);
+  const previous = makeWindow(offsetShiftDate(middle,-attentionHistoryWeeks*7),middle);
+  const signals: ModelAttentionReport['signals'] = [];
+  let checked = 0, compared = 0;
+  for (let index=0; index<accounts.length && Date.now()<deadline; index+=3) {
+    const settled = await Promise.allSettled(accounts.slice(index,index+3).map(async account => {
+      const report = await priceReport(account,current,previous,token,deadline);
+      if (report.partial || report.unknownAmounts > 0) return null;
+      return evaluateModelAttention({id:account.id,name:account.name,avatar:account.avatar},[...report.previousDays,...report.days],today);
+    }));
+    for (const result of settled) {
+      if (result.status !== 'fulfilled' || !result.value) continue;
+      checked++;
+      if (result.value.compared) compared++;
+      if (result.value.signal) signals.push(result.value.signal);
+    }
+    if (index+3<accounts.length && Date.now()<deadline) await new Promise(resolve => setTimeout(resolve,300));
+  }
+  return {success:true,checked,compared,total:accounts.length,period:modelPeriod(current),generatedAt:new Date().toISOString(),
+    signals:signals.sort((a,b) => Math.abs(b.impact)-Math.abs(a.impact)).slice(0,3)};
+}
+
+export async function modelAttention() {
+  try {
+    const token = await getOmToken();
+    if (isPlaceholderToken(token)) return {status:503,payload:{success:false,error:'OnlyMonster не подключён.'}};
+    const identity = createHash('sha256').update(token).digest('hex');
+    const today = getKyivDateStr();
+    const key = `${identity}:${today}`;
+    const cached = attentionReports.get(key);
+    if (cached && Date.now()-cached.at < (cached.value.checked === cached.value.total ? 15*60000 : 45000)) {
+      return {status:200,payload:cached.value};
+    }
+    const pending = attentionFlights.get(key);
+    if (pending) return {status:200,payload:await pending};
+    const task = buildAttention(today,token,identity);
+    attentionFlights.set(key,task);
+    try {
+      const payload = await task;
+      remember(attentionReports,key,payload);
+      return {status:200,payload};
+    } finally { attentionFlights.delete(key); }
+  } catch (reason) {
+    return {status:502,payload:{success:false,error:safeError(reason)}};
+  }
 }
 
 export async function modelMetrics(query: Record<string, unknown>, resource: string) {

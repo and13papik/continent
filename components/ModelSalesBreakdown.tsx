@@ -1,14 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { omMoney } from './OnlyMonsterOperators';
 import { type ModelAudienceSales, type ModelPriceReport } from '../modelMetrics';
+import type { AttentionMetric } from '../modelAttention';
 
 const dayLabel = (day?: string) => day ? day.slice(5).split('-').reverse().join('.') : '—';
 const number = (value: number | null | undefined) => value == null ? '—' : value.toLocaleString('ru-RU', {maximumFractionDigits: 2});
 
-export default function ModelSalesBreakdown({report, view}: {report: ModelPriceReport; view: 'overview' | 'audience'}) {
+type DayFocus = {date:string;metric:AttentionMetric};
+
+export default function ModelSalesBreakdown({report, view, focus}: {report: ModelPriceReport; view: 'overview' | 'audience'; focus?:DayFocus}) {
   if (report.partial) return <p className="ct-mm-notice" role="status">OnlyMonster вернул часть транзакций. Повторите загрузку для сравнения по дням и покупателям.</p>;
   if (view === 'audience') return <AudienceSales current={report.audience} previous={report.previousAudience}/>;
-  return <DailyComparison report={report}/>;
+  return <DailyComparison report={report} focus={focus}/>;
 }
 
 function AudienceSales({current, previous}: {current: ModelAudienceSales | null; previous: ModelAudienceSales | null}) {
@@ -45,9 +48,16 @@ function AudienceSales({current, previous}: {current: ModelAudienceSales | null;
   </>;
 }
 
-function DailyComparison({report}: {report: ModelPriceReport}) {
+function DailyComparison({report,focus}: {report: ModelPriceReport;focus?:DayFocus}) {
   const [picked, setPicked] = useState<number | null>(null);
   const [field, setField] = useState<'ppvGross' | 'gross'>('gross');
+  const focusDate = focus?.date, focusMetric = focus?.metric;
+  useEffect(() => {
+    if (!focusDate || !focusMetric) return;
+    const index = report.days.findIndex(day => day.date === focusDate);
+    if (index >= 0) setPicked(index);
+    setField(focusMetric);
+  }, [report.days,focusDate,focusMetric]);
   const days = Array.from({length: Math.max(report.days.length, report.previousDays.length)}, (_, index) => ({
     current: report.days[index], previous: report.previousDays[index], number: index + 1,
   }));

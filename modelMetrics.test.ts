@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modelMonthToDateWindows, modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
 import { modelPpvContribution, summarizeModelPortfolio, type ModelAudienceSales, type ModelValues } from './modelMetrics';
 import { loadMassCampaignPage, loadModelCampaigns } from './api/_lib/model-campaigns';
+import { offsetShiftDate } from './operatorHistory';
 import handler from './api/onlymonster/analytics';
 
 const mock = vi.hoisted(() => ({token: vi.fn(), campaignKey: vi.fn(), session: vi.fn()}));
@@ -33,6 +34,31 @@ describe('model metrics', () => {
       previous:{startDate:'2026-11-01',endDate:'2026-11-03'},
     });
     expect(modelMonthToDateWindows('2026-12-01')).toBeNull();
+  });
+
+  it('builds the attention board from completed gross transactions, with no buyer or upstream identifiers', async () => {
+    mock.token.mockResolvedValue('attention-production-shape-test');
+    const today = '2026-12-03';
+    const items = Array.from({length:31},(_,index) => {
+      const date = offsetShiftDate(today,index-31);
+      return {...tx(`source-${index}`,index < 28 ? 110 : 30,undefined,undefined,`${date}T12:00:00Z`),fan:{id:'sensitive-fan-id'}};
+    });
+    const provider = vi.fn(async (url: string) => {
+      const request = new URL(url);
+      if (request.pathname === '/api/v0/accounts') return Response.json({accounts:[{id:5,platform_account_id:'927',platform:'onlyfans',name:'Model A'}]});
+      expect(request.pathname).toBe('/api/v0/platforms/onlyfans/accounts/927/transactions');
+      return Response.json({items});
+    });
+    vi.stubGlobal('fetch',provider);
+    const res = response();
+    await handler({method:'GET',query:{resource:'model-attention'}},res);
+    expect(res.status).toHaveBeenLastCalledWith(200);
+    const report = res.json.mock.lastCall?.[0];
+    expect(report).toMatchObject({checked:1,compared:1,total:1,period:{startDate:'2026-11-30',endDate:'2026-12-02'},
+      signals:[{account:{id:'5',name:'Model A'},impact:-240}]});
+    expect(JSON.stringify(report)).not.toMatch(/sensitive-fan-id|source-|platformId/);
+    await handler({method:'GET',query:{resource:'model-attention'}},res);
+    expect(provider).toHaveBeenCalledTimes(2);
   });
 
   it('keeps total revenue available and compares only matched accounts using the length of each month', () => {
@@ -145,6 +171,9 @@ describe('model metrics', () => {
     expect(res.status).toHaveBeenLastCalledWith(403);
     mock.session.mockResolvedValueOnce({role: 'admin'});
     await handler({method: 'GET', query: {resource: 'model-campaigns', days: '7', account: '5'}}, res);
+    expect(res.status).toHaveBeenLastCalledWith(403);
+    mock.session.mockResolvedValueOnce({role:'admin'});
+    await handler({method:'GET',query:{resource:'model-attention'}},res);
     expect(res.status).toHaveBeenLastCalledWith(403);
     await handler({method: 'POST', query: {resource: 'model-prices', days: '7', account: '1'}}, res);
     expect(res.status).toHaveBeenLastCalledWith(405);
