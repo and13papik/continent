@@ -14,6 +14,7 @@ import {
   handleOnlyMonsterSync
 } from "./api/_lib/onlymonster-client.js";
 import onlyMonsterConfigHandler from "./api/onlymonster/config.js";
+import onlyMonsterModelChecks from "./api/onlymonster/model-checks.js";
 import { isPlaceholderToken } from "./api/_lib/om-store.js";
 import onlyMonsterProxyHandler from "./api/onlymonster/proxy.js";
 import onlyMonsterAnalyticsHandler from "./api/onlymonster/analytics.js";
@@ -273,6 +274,7 @@ async function startServer() {
 
   // OnlyMonster Configuration, proxy, analytics, and admin/live-events handlers
   app.all("/api/onlymonster/config", (req, res) => onlyMonsterConfigHandler(req, res));
+  app.all("/api/onlymonster/model-checks", (req, res) => onlyMonsterModelChecks(req, res));
   app.all("/api/onlymonster/proxy", (req, res) => onlyMonsterProxyHandler(req, res));
   app.all("/api/onlymonster/analytics", (req, res) => onlyMonsterAnalyticsHandler(req, res));
   app.all("/api/onlymonster/shift-analysis", (req, res) => shiftAnalysisHandler(req, res));
