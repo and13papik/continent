@@ -7,6 +7,8 @@ import { modelDayCount, modelFields, modelNetChange, modelObservations, modelPpv
 import ModelSalesBreakdown from '../components/ModelSalesBreakdown';
 import ModelCampaignPrices from '../components/ModelCampaignPrices';
 import ModelMetricChecks from '../components/ModelMetricChecks';
+import ModelAttention, { attentionDayLabel, signedAttentionMoney } from '../components/ModelAttention';
+import { attentionMetricLabels, type ModelAttentionSignal } from '../modelAttention';
 import './ModelMetrics.css';
 
 const countFields = new Set<ModelField>(['spenders_count', 'new_fans_count', 'renewed_paid_fans_count', 'transactions_count', 'new_spenders_count', 'spender_transactions_avg', 'tracking_links_fans_count', 'trial_links_fans_count']);
@@ -85,6 +87,7 @@ export default function ModelMetrics() {
   const [order, setOrder] = useState<'amount' | 'drops' | 'gains'>('drops');
   const [layout, setLayout] = useState<'workspace' | 'table'>('workspace');
   const [filter,setFilter] = useState<ModelFilter>('all');
+  const [attention,setAttention] = useState<{signal:ModelAttentionSignal} | null>(null);
   const abort = useRef<AbortController | null>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   const today = getKyivDateStr();
@@ -132,15 +135,24 @@ export default function ModelMetrics() {
     setReport(null);
     setLoading(false);
     setError('');
+    setAttention(null);
     if (!('month' in next) && !rangeIssue(next,today)) void load(next);
   }
 
   function chooseAccount(id: string) {
+    setAttention(null);
     setAccountId(id);
     requestAnimationFrame(() => {
       detailsHeading.current?.focus({preventScroll:true});
       detailsHeading.current?.scrollIntoView({block:'nearest'});
     });
+  }
+
+  function openAttention(signal: ModelAttentionSignal) {
+    chooseRange(defaultRange);
+    setFilter('all');
+    setAccountId(signal.account.id);
+    setAttention({signal});
   }
 
   return <div className="ct-page ct-model-metrics">
@@ -167,6 +179,7 @@ export default function ModelMetrics() {
     {error && <p className="ct-mm-notice" role="alert">{error}{report ? ' Показан предыдущий снимок.' : ''}</p>}
     {loading && !report && <p className="ct-mm-placeholder" role="status">Загружаем сводку по моделям…</p>}
     {!loading && !report && !error && <p className="ct-mm-placeholder">Загрузите метрики, чтобы сравнить продажи и подписки по моделям.</p>}
+    <ModelAttention load={getModelReport} errorLabel={modelErrorLabel} onOpen={openAttention}/>
     {report && summary && <>
       <div className="ct-mm-kpis" aria-label="Итоги по моделям">
         <section className="ct-mm-panel"><span>Выручка · NET{summary.available < report.accounts.length && ` · ${summary.available} из ${report.accounts.length}`}</span><strong>{omMoney(summary.net)}</strong><small>{summary.delta == null ? 'Сравнение недоступно' : `${signedMoney(summary.delta)} к периоду сравнения`}{summary.delta != null && summary.compared < report.accounts.length && ` · ${summary.compared} из ${report.accounts.length}`}</small></section>
@@ -203,7 +216,8 @@ export default function ModelMetrics() {
         })}</tbody>
       </table></div>}
     </section>
-    {account && <ModelDetail key={`${account.id}:${report.current.startDate}:${report.current.endDate}:${report.previous.startDate}`} account={account} accounts={report.accounts} report={report} range={range} headingRef={detailsHeading}/>}
+    {account && <ModelDetail key={`${account.id}:${report.current.startDate}:${report.current.endDate}:${report.previous.startDate}`} account={account} accounts={report.accounts} report={report} range={range} headingRef={detailsHeading}
+      attention={attention?.signal.account.id === account.id ? attention : null}/>}
     </div></>}
   </div>;
 }
@@ -212,8 +226,9 @@ function ModelAvatar({model}: {model: ModelOverview}) {
   return <span className="ct-mm-avatar"><UserRound size={15}/>{model.avatar && <img src={model.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => {event.currentTarget.style.display = 'none';}}/>}</span>;
 }
 
-function ModelDetail({ account, accounts, report, range, headingRef }: {
+function ModelDetail({ account, accounts, report, range, headingRef, attention }: {
   account: ModelOverview; accounts: ModelOverview[]; report: ModelPortfolio; range: ModelRange; headingRef: React.Ref<HTMLHeadingElement>;
+  attention: {signal:ModelAttentionSignal} | null;
 }) {
   const [view, setView] = useState<'summary' | 'overview' | 'audience' | 'prices' | 'checks'>('summary');
   const [priceView, setPriceView] = useState<'purchases' | 'campaigns'>('purchases');
@@ -223,6 +238,9 @@ function ModelDetail({ account, accounts, report, range, headingRef }: {
   const [error, setError] = useState('');
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
+  const attentionFocus = useRef<HTMLElement>(null);
+  const [attentionDate,setAttentionDate] = useState<string | null>(attention?.signal.days.at(-1)?.date ?? null);
+  const attentionDay = attention?.signal.days.find(day => day.date === attentionDate);
   const observations = account.current && account.previous ? modelObservations(account.current, account.previous) : [];
   const changes = account.current && account.previous ? revenueChanges(account.current, account.previous) : [];
   const views = [
@@ -264,11 +282,16 @@ function ModelDetail({ account, accounts, report, range, headingRef }: {
     }
   }
 
-  function prepareCheck(mode: 'signal' | 'price' | 'ppv') {
+  function prepareCheck(mode: 'signal' | 'price' | 'ppv' | 'attention') {
     const compared = `${dateLabel(report.current)} к ${dateLabel(report.previous)}`;
     const signal = ppv && [...ppv.factors].sort((a,b) => Math.abs(b.amount)-Math.abs(a.amount))
       .find(row => row.amount !== 0 && Math.sign(row.amount) === Math.sign(ppv.delta));
-    if (mode === 'price') {
+    if (mode === 'attention' && attention) {
+      const signal = attention.signal;
+      const days = signal.days.map(day => `${attentionDayLabel(day.date)}: ${omMoney(day.actual)} при обычных ${omMoney(day.typical)}`).join(', ');
+      setCheckDraft({title:`Разобрать сигнал · ${attentionMetricLabels[signal.metric]}`,
+        plan:`${days}. Отклонение ${signedAttentionMoney(signal.impact)} до комиссии. Проверить, что изменилось в продажах и отправках в эти дни.`});
+    } else if (mode === 'price') {
       setCheckDraft({title:'Сравнить две цены одного предложения',plan:'Сопоставить две группы получателей и сравнить выручку на 100 отправок через 24 и 72 часа.'});
     } else if (mode === 'ppv' && ppv && signal) {
       setCheckDraft({title:`Проверить продажи PPV · ${ppvFactorText[signal.key].title}`,
@@ -285,6 +308,17 @@ function ModelDetail({ account, accounts, report, range, headingRef }: {
     if (next === 'prices') setPriceView(prices);
     if ((next === 'overview' || next === 'audience' || (next === 'prices' && prices === 'purchases')) && !abort.current && !priceReport) void loadPrices();
   }
+
+  useEffect(() => {
+    if (!attention) return;
+    setAttentionDate(attention.signal.days.at(-1)?.date ?? null);
+    showReport('overview');
+    const frame = requestAnimationFrame(() => {
+      attentionFocus.current?.focus({preventScroll:true});
+      attentionFocus.current?.scrollIntoView({block:'nearest'});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [attention]);
 
   return <section className="ct-mm-detail" aria-labelledby="model-insights-heading">
     <div className="ct-mm-panel ct-mm-inspector">
@@ -319,12 +353,27 @@ function ModelDetail({ account, accounts, report, range, headingRef }: {
       <button type="button" aria-pressed={priceView === 'purchases'} onClick={() => showReport('prices','purchases')}>Покупки PPV</button>
       <button type="button" aria-pressed={priceView === 'campaigns'} onClick={() => showReport('prices','campaigns')}>Рассылки</button>
     </div>}
+    {view === 'overview' && attention && <section ref={attentionFocus} tabIndex={-1} className="ct-mm-panel" aria-label="Дни из сигнала">
+      <header className="ct-mm-heading"><div><h3>Дни из сигнала</h3><p>{attentionMetricLabels[attention.signal.metric]} · сравнение с теми же днями недели · до комиссии</p></div>
+        <strong className="ct-mm-change" data-color={attention.signal.direction}>{signedAttentionMoney(attention.signal.impact)}</strong></header>
+      <div className="ct-mm-scroll"><table className="ct-mm-table ct-mm-attention-days"><thead><tr><th>День</th><th>Факт</th><th>Обычно</th><th>Разница</th></tr></thead>
+        <tbody>{attention.signal.days.map(day => <tr key={day.date} data-selected={attentionDate === day.date}>
+          <th scope="row"><button type="button" className="ct-mm-text-action" aria-pressed={attentionDate === day.date} onClick={() => setAttentionDate(day.date)}>{attentionDayLabel(day.date)}</button></th>
+          <td>{omMoney(day.actual)}</td><td>{omMoney(day.typical)}</td><td>{signedAttentionMoney(day.actual-day.typical)}</td>
+        </tr>)}</tbody></table></div>
+      <p className="ct-mm-note">Нажмите на дату, чтобы выделить день на графике продаж.</p>
+      {attentionDay && <details className="ct-mm-attention-baseline"><summary>Из чего сложился обычный уровень за {attentionDayLabel(attentionDay.date)}</summary>
+        <ul>{attentionDay.history.map(day => <li key={day.date}><span>{attentionDayLabel(day.date)}</span><strong>{omMoney(day.value)}</strong></li>)}</ul>
+      </details>}
+      <div className="ct-mm-attention-actions"><button type="button" className="ct-button" onClick={() => prepareCheck('attention')}>Создать проверку по сигналу</button></div>
+    </section>}
     {view === 'overview' && ppv && <PpvBreakdown data={ppv} onCheck={() => prepareCheck('ppv')}/>}
     {(view === 'overview' || view === 'audience' || (view === 'prices' && priceView === 'purchases')) && <section className="ct-mm-panel" aria-label={view === 'prices' ? 'Цены PPV' : view === 'audience' ? 'Покупатели PPV' : 'Сравнение по дням'} aria-busy={loading}>
       <header className="ct-mm-heading"><div><h3>{view === 'prices' ? 'По каким ценам покупают PPV' : view === 'audience' ? 'Покупатели PPV' : 'Продажи по дням'}</h3><p>Фактические покупки · суммы до комиссии (GROSS){priceReport && Number.isFinite(Date.parse(priceReport.generatedAt)) && ` · ${reportTime.format(new Date(priceReport.generatedAt))}`}</p></div><button className="ct-button" disabled={loading} onClick={() => void loadPrices()}><ChartNoAxesCombined size={15}/>{loading ? 'Загрузка…' : priceReport ? 'Обновить покупки' : 'Загрузить покупки'}</button></header>
       {error && <p className="ct-mm-notice" role="alert">{error}</p>}
       {view === 'overview' && priceReport && !ppv && <p className="ct-mm-note">Разбор PPV требует полных транзакций с суммами за оба периода.</p>}
-      {priceReport && (view === 'prices' ? <PriceDetails report={priceReport}/> : <ModelSalesBreakdown report={priceReport} view={view}/>)}
+      {priceReport && (view === 'prices' ? <PriceDetails report={priceReport}/> : <ModelSalesBreakdown report={priceReport} view={view}
+        focus={view === 'overview' && attention && attentionDate ? {date:attentionDate,metric:attention.signal.metric} : undefined}/>)}
     </section>}
     {view === 'overview' && <>
       {changes.length > 0 && <section className="ct-mm-panel"><header className="ct-mm-heading"><h3>Из чего сложилась разница NET</h3></header>

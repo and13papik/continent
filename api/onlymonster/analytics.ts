@@ -1,6 +1,6 @@
 import { loadOperatorShiftReport, validShiftSelection } from '../_lib/operator-shift-report.js';
 import { operatorShiftHistory } from '../_lib/operator-shift-history.js';
-import { modelMetrics } from '../_lib/model-metrics.js';
+import { modelAttention, modelMetrics } from '../_lib/model-metrics.js';
 import { requireSession } from '../_lib/auth.js';
 import { getOmToken, isPlaceholderToken } from '../_lib/om-store.js';
 import { 
@@ -1988,10 +1988,10 @@ export default async function handler(req: any, res: any) {
   // Only the manually requested shift report is enabled. Legacy live/account
   // resources stay disabled even when an old client calls this endpoint.
   res.setHeader('Cache-Control', 'no-store');
-  if (['model-metrics', 'model-prices', 'model-campaigns'].includes(queryParams.resource)) {
+  if (['model-metrics', 'model-prices', 'model-campaigns', 'model-attention'].includes(queryParams.resource)) {
     if (method !== 'GET') return sendJson(res, 405, {error: 'Method not allowed'});
     if (actor.role !== 'owner') return sendJson(res, 403, {success: false, error: 'Доступно только овнеру.'});
-    const {status, payload} = await modelMetrics(queryParams, queryParams.resource);
+    const {status, payload} = queryParams.resource === 'model-attention' ? await modelAttention() : await modelMetrics(queryParams, queryParams.resource);
     return sendJson(res, status, payload);
   }
   if (queryParams.resource === 'operator-history' && (method === 'GET' || method === 'POST')) {

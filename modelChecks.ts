@@ -38,6 +38,26 @@ export function checkSnapshotRates(snapshot: Pick<CheckSnapshot,'sent'|'opened'|
   };
 }
 
+// A sample-size prompt for the journal, rather than a statistical significance test.
+export const checkComparisonMinimum = {sentPerVariant:100, purchasesTogether:10};
+
+export function compareCheckSnapshots(control?: CheckSnapshot,test?: CheckSnapshot) {
+  const controlRates = control ? checkSnapshotRates(control) : null;
+  const testRates = test ? checkSnapshotRates(test) : null;
+  const difference = (baseline: number | null | undefined, current: number | null | undefined) =>
+    baseline == null || current == null ? null : current-baseline;
+  const both = Boolean(control && test && control.hours === test.hours);
+  return {
+    controlRates,testRates,
+    status: !both || !control || !test ? 'incomplete' as const
+      : Math.min(control.sent,test.sent) < checkComparisonMinimum.sentPerVariant
+        || control.purchased+test.purchased < checkComparisonMinimum.purchasesTogether ? 'small' as const : 'available' as const,
+    purchaseDelta: both ? difference(control?.purchased,test?.purchased) : null,
+    rateDelta: both ? difference(controlRates?.buys,testRates?.buys) : null,
+    grossDelta: both ? difference(controlRates?.gross,testRates?.gross) : null,
+  };
+}
+
 export function canMoveModelCheck(status: CheckStatus,target: CheckStatus) {
   return (status === 'planned' && (target === 'active' || target === 'stopped'))
     || (status === 'active' && (target === 'completed' || target === 'stopped'));

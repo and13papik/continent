@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { omMoney } from './OnlyMonsterOperators';
-import { campaignSlots, checkpointHours, checkpointStatus, checkpointTime, checkSnapshotRates, type CheckCampaignKind, type CheckCampaignRef, type CheckOutcome, type CheckSnapshot, type CheckStatus, type ModelCheck } from '../modelChecks';
+import { campaignSlots, checkComparisonMinimum, checkpointHours, checkpointStatus, checkpointTime, checkSnapshotRates, compareCheckSnapshots, type CheckCampaignKind, type CheckCampaignRef, type CheckOutcome, type CheckSnapshot, type CheckStatus, type CheckpointHours, type ModelCheck } from '../modelChecks';
 import type { ModelAccount } from '../modelMetrics';
 
 type Suggestion = {title:string;plan:string};
@@ -163,7 +163,7 @@ function CheckCard({check,accounts,snapshots,busy,change,copy}: {
     <div className="ct-mm-check-title"><h4>{check.title}</h4><span className="ct-mm-change" data-color={check.status === 'completed' && check.outcome === 'promising' ? 'up' : undefined}>{check.outcome === 'promising' ? 'Кейс · Перспективно' : labels[check.status]}</span></div>
     <p>{check.plan}</p>
     {check.source_id && <small className="ct-mm-muted">Создана по сохранённому кейсу</small>}
-    {check.campaigns && <SnapshotTable check={check} snapshots={snapshots}/>}
+    {check.campaigns && <CheckComparison check={check} snapshots={snapshots}/>}
     {check.result && <p><strong>{check.outcome ? outcomes[check.outcome] : 'Результат'}</strong> · {check.result}</p>}
     {check.status === 'planned' && <>
       <div className="ct-mm-actions"><button type="button" className="ct-button" aria-expanded={link} disabled={busy} onClick={() => setLink(!link)}>Привязать рассылки</button>
@@ -189,6 +189,54 @@ function CheckCard({check,accounts,snapshots,busy,change,copy}: {
       <button type="button" className="ct-button" disabled={busy || !target || copied} onClick={async () => {copyId.current ??= crypto.randomUUID();setCopied(await copy(target,copyId.current));}}>{copied ? 'Кейс скопирован' : 'Скопировать кейс'}</button>
     </div>}
   </article>;
+}
+
+const metricNumber = (value: number | null | undefined) => value == null ? '—' : value.toLocaleString('ru-RU',{maximumFractionDigits:2});
+function signed(value: number | null, format: (value: number) => string) {
+  if (value == null) return '—';
+  const magnitude = Math.round(Math.abs(value)*100)/100;
+  return `${magnitude > 0 ? value > 0 ? '+' : '−' : ''}${format(magnitude)}`;
+}
+
+function CheckComparison({check,snapshots}: {check:ModelCheck;snapshots:CheckSnapshot[]}) {
+  const [picked,setPicked] = useState<CheckpointHours | null>(null);
+  const now = Date.now();
+  const points = checkpointHours.map(hours => {
+    const control = snapshots.find(item => item.hours === hours && item.slot === 'control');
+    const test = snapshots.find(item => item.hours === hours && item.slot === 'test');
+    const waiting = campaignSlots.some(slot => {
+      const capture = slot === 'control' ? control : test;
+      return !capture && check.status === 'active' && checkpointStatus(check.campaigns![slot].referenceAt,hours,now) !== 'missed';
+    });
+    const state = control && test ? 'Готово' : waiting ? 'Ожидаем' : 'Нет пары';
+    return {hours,control,test,state};
+  });
+  const point = points.find(item => item.hours === picked) ?? [...points].reverse().find(item => item.control && item.test)
+    ?? points.find(item => item.control || item.test) ?? points[0];
+  const result = compareCheckSnapshots(point.control,point.test);
+  const status = result.status === 'small' ? 'Пока мало данных' : result.status === 'available' ? 'Оба варианта доступны' : 'Для сравнения нужны оба снимка';
+  return <section className="ct-mm-check-comparison" aria-label="Сравнение контроля и теста">
+    <header className="ct-mm-check-title"><h4>Контроль и тест</h4>
+      <div className="ct-mm-period" role="group" aria-label="Контрольная точка">{points.map(item => <button key={item.hours} type="button" aria-label={`Снимки через ${item.hours} часа`}
+        aria-pressed={point.hours === item.hours} onClick={() => setPicked(item.hours)}>{item.hours} ч · {item.state}</button>)}</div>
+    </header>
+    <div className="ct-mm-scroll"><table className="ct-mm-table ct-mm-check-metrics">
+      <thead><tr><th>Показатель</th><th>Контроль</th><th>Тест</th><th>Разница</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Отправлено</th><td>{metricNumber(point.control?.sent)}</td><td>{metricNumber(point.test?.sent)}</td><td>—</td></tr>
+        <tr><th scope="row">Покупки</th><td>{metricNumber(point.control?.purchased)}</td><td>{metricNumber(point.test?.purchased)}</td><td>{signed(result.purchaseDelta,metricNumber)}</td></tr>
+        <tr><th scope="row">Купили из отправок</th><td>{rate(result.controlRates?.buys ?? null)}</td><td>{rate(result.testRates?.buys ?? null)}</td><td>{signed(result.rateDelta,value => `${metricNumber(value)} п. п.`)}</td></tr>
+        <tr><th scope="row">Выручка на 100 отправок <small>до комиссии</small></th><td>{omMoney(result.controlRates?.gross)}</td><td>{omMoney(result.testRates?.gross)}</td>
+          <td className="ct-mm-check-lift" data-color={result.grossDelta == null || Math.abs(result.grossDelta) < .005 ? undefined : result.grossDelta > 0 ? 'up' : 'down'}>{signed(result.grossDelta,omMoney)}</td></tr>
+      </tbody>
+    </table></div>
+    <div className="ct-mm-check-quality" data-status={result.status}><strong>{status}</strong>
+      {result.status === 'small' && <p>Ориентир журнала: {checkComparisonMinimum.sentPerVariant} отправок на вариант и {checkComparisonMinimum.purchasesTogether} покупок суммарно.</p>}
+      {result.status === 'available' && <p>Сравните также аудитории и условия отправки. Суммы показаны до комиссии.</p>}
+      {result.status === 'incomplete' && <p>{point.state === 'Ожидаем' ? 'Показываем полученные данные. Разница появится, когда будет второй снимок.' : 'Для этой контрольной точки одного или обоих снимков нет.'}</p>}
+    </div>
+    <details className="ct-mm-check-raw"><summary>Все снимки и время сбора</summary><SnapshotTable check={check} snapshots={snapshots}/></details>
+  </section>;
 }
 
 function SnapshotTable({check,snapshots}: {check:ModelCheck;snapshots:CheckSnapshot[]}) {
