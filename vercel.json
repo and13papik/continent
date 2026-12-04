@@ -25,6 +25,9 @@
     },
     "api/onlymonster/analytics.ts": {
       "maxDuration": 60
+    },
+    "api/onlymonster/model-checks.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
@@ -43,6 +46,10 @@
     {
       "path": "/api/roster?action=cron",
       "schedule": "0 20 * * *"
+    },
+    {
+      "path": "/api/onlymonster/model-checks?action=collect",
+      "schedule": "15 * * * *"
     }
   ]
 }

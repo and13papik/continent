@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
+import { modelMonthToDateWindows, modelMonthWindows, modelWindows, summarizeModelTransactions } from './api/_lib/model-metrics';
+import { summarizeModelPortfolio, type ModelValues } from './modelMetrics';
 import { loadMassCampaignPage, loadModelCampaigns } from './api/_lib/model-campaigns';
 import handler from './api/onlymonster/analytics';
 
@@ -21,6 +22,33 @@ describe('model metrics', () => {
     mock.session.mockResolvedValue({role: 'owner'});
   });
   afterEach(() => {vi.clearAllMocks();vi.unstubAllGlobals();vi.useRealTimers();});
+
+  it('compares the same number of completed calendar days, including short months and DST', () => {
+    expect(modelMonthToDateWindows('2026-03-31')).toMatchObject({
+      current:{startDate:'2026-03-01',endDate:'2026-03-28',start:'2026-02-28T22:00:00.000Z'},
+      previous:{startDate:'2026-02-01',endDate:'2026-02-28'},
+    });
+    expect(modelMonthToDateWindows('2026-12-04')).toMatchObject({
+      current:{startDate:'2026-12-01',endDate:'2026-12-03'},
+      previous:{startDate:'2026-11-01',endDate:'2026-11-03'},
+    });
+    expect(modelMonthToDateWindows('2026-12-01')).toBeNull();
+  });
+
+  it('keeps total revenue available and compares only matched accounts using the length of each month', () => {
+    const values = (total_revenue:number) => ({total_revenue} as ModelValues);
+    const report = summarizeModelPortfolio({
+      success:true, generatedAt:'2026-12-04',
+      current:{startDate:'2026-11-01',endDate:'2026-11-30'},
+      previous:{startDate:'2026-10-01',endDate:'2026-10-31'},
+      accounts:[
+        {id:'1',name:'A',avatar:'',current:values(300),previous:values(310)},
+        {id:'2',name:'B',avatar:'',current:values(200),previous:null},
+        {id:'3',name:'C',avatar:'',current:null,previous:values(30)},
+      ],
+    });
+    expect(report).toMatchObject({net:500,available:2,compared:1,daily:10,previousDaily:10,delta:-10,drops:[{id:'1'}]});
+  });
 
   it('resumes ordinary campaign history with stable keys and keeps each date window independent', async () => {
     const stamp = '2026-11-29T04:30:00.000Z';

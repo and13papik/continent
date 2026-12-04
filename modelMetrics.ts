@@ -21,7 +21,7 @@ export const modelFields = {
 export type ModelField = keyof typeof modelFields;
 export type ModelValues = Record<ModelField, number | null>;
 export type ModelPeriod = {startDate: string; endDate: string};
-export type ModelRange = {days: 7 | 30} | {month: string; baseline: string};
+export type ModelRange = {days: 7 | 30} | {month: string; baseline: string} | {toDate: true};
 export type ModelAccount = {id: string; name: string; avatar: string};
 export type ModelOverview = ModelAccount & {current: ModelValues | null; previous: ModelValues | null; error?: string};
 export type ModelPortfolio = {success: true; accounts: ModelOverview[]; current: ModelPeriod; previous: ModelPeriod; generatedAt: string};
@@ -77,6 +77,36 @@ export function offsetModelMonth(month: string, count: number) {
 
 export function modelDayCount(period: ModelPeriod) {
   return Math.round((Date.parse(period.endDate) - Date.parse(period.startDate)) / 86400000) + 1;
+}
+
+export function modelNetChange(model: ModelOverview) {
+  const current = model.current?.total_revenue, previous = model.previous?.total_revenue;
+  return current == null || previous == null ? null : Math.round((current-previous)*100)/100;
+}
+
+export function summarizeModelPortfolio(report: ModelPortfolio) {
+  const available = report.accounts.filter(row => row.current?.total_revenue != null);
+  const comparable = available.filter(row => row.previous?.total_revenue != null);
+  const net = available.length ? available.reduce((sum,row) => sum + row.current!.total_revenue!,0) : null;
+  const matchedCurrent = comparable.reduce((sum,row) => sum + row.current!.total_revenue!,0);
+  const matchedPrevious = comparable.reduce((sum,row) => sum + row.previous!.total_revenue!,0);
+  const drops = comparable.filter(row => (modelNetChange(row) ?? 0)<0).sort((a,b) => modelNetChange(a)!-modelNetChange(b)!);
+  return {
+    net, available:available.length, compared:comparable.length, drops,
+    daily:comparable.length ? matchedCurrent / modelDayCount(report.current) : null,
+    previousDaily:comparable.length ? matchedPrevious / modelDayCount(report.previous) : null,
+    delta:comparable.length ? matchedCurrent-matchedPrevious : null,
+  };
+}
+
+export function modelPpvDrivers(report: ModelPriceReport) {
+  if (report.partial || report.unknownAmounts > 0) return null;
+  const totals = (rows: PriceBucket[], audience: ModelAudienceSales | null) => {
+    const count = rows.reduce((sum,row) => sum+row.count,0);
+    const gross = rows.reduce((sum,row) => sum+row.gross,0);
+    return {count,gross,check:count ? gross/count : null,buyers:audience?.buyers ?? null,frequency:audience?.purchasesPerBuyer ?? null};
+  };
+  return {current:totals(report.currentPrices,report.audience),previous:totals(report.previousPrices,report.previousAudience)};
 }
 
 export function revenueChanges(current: ModelValues, previous: ModelValues) {

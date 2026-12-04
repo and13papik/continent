@@ -48,10 +48,11 @@ function summarizeHistory(history: Record<CampaignPeriod,History>) {
   };
 }
 
-export default function ModelCampaignPrices({query, period, load, loadMass, errorLabel}: {
+export default function ModelCampaignPrices({query, period, load, loadMass, errorLabel, onCheck}: {
   query: string; period: ModelPortfolio; load: (query: URLSearchParams, signal: AbortSignal) => Promise<ModelCampaignReport>;
   loadMass: (query: URLSearchParams, signal: AbortSignal) => Promise<MassCampaignPage>;
   errorLabel: (error: unknown) => string;
+  onCheck?: () => void;
 }) {
   const [mass, setMass] = useState<ReturnType<typeof summarizeHistory> | null>(null);
   const [first, setFirst] = useState<CampaignSource | null>(null);
@@ -193,5 +194,6 @@ export default function ModelCampaignPrices({query, period, load, loadMass, erro
       {source.rows.length > 0 && <p className="ct-mm-note">{kind === 'first' ? 'Учитываем первый шаг приоритетной рассылки, если он платный. OnlyMonster отдаёт для него отправки и покупки.' : 'Учитываем отправленные платные рассылки, включая отозванные, если OnlyMonster сохранил их счётчики.'} Для выделения лучших и худших цен нужно хотя бы 100 отправок в двух кампаниях на каждую цену.</p>}
     </>}
     {canConfigureKey && <Link className="ct-button" to="/settings">Настроить ключ OnlyMonster</Link>}
+    {source && onCheck && source.rows.length > 0 && <div className="ct-mm-campaign-actions"><button type="button" className="ct-button" onClick={onCheck}>Запланировать проверку цены</button></div>}
   </section>;
 }

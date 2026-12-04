@@ -3,9 +3,10 @@ import { AlertCircle, ChartNoAxesCombined, RefreshCw, TrendingUp, UserRound } fr
 import { omMoney } from '../components/OnlyMonsterOperators';
 import MetricsNavigation from '../components/MetricsNavigation';
 import { getKyivDateStr } from '../api/_lib/shifts';
-import { modelDayCount, modelFields, modelObservations, offsetModelMonth, priceBands, revenueChanges, type ModelField, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelRange } from '../modelMetrics';
+import { modelDayCount, modelFields, modelNetChange, modelObservations, modelPpvDrivers, offsetModelMonth, priceBands, revenueChanges, summarizeModelPortfolio, type ModelField, type ModelOverview, type ModelPeriod, type ModelPortfolio, type ModelPriceReport, type ModelRange } from '../modelMetrics';
 import ModelSalesBreakdown from '../components/ModelSalesBreakdown';
 import ModelCampaignPrices from '../components/ModelCampaignPrices';
+import ModelMetricChecks from '../components/ModelMetricChecks';
 import './ModelMetrics.css';
 
 const countFields = new Set<ModelField>(['spenders_count', 'new_fans_count', 'renewed_paid_fans_count', 'transactions_count', 'new_spenders_count', 'spender_transactions_avg', 'tracking_links_fans_count', 'trial_links_fans_count']);
@@ -39,31 +40,51 @@ export function modelErrorLabel(error: unknown) {
 }
 
 export function modelRangeParams(range: ModelRange, resource: string, account?: string) {
-  const query = 'days' in range ? new URLSearchParams({resource, days: String(range.days)})
+  const query = 'toDate' in range ? new URLSearchParams({resource,mtd:'1'})
+    : 'days' in range ? new URLSearchParams({resource, days: String(range.days)})
     : new URLSearchParams({resource, month: range.month, baseline: range.baseline});
   if (account) query.set('account', account);
   return query;
 }
 
+const viewPreference = 'continental:model-metrics:preferences';
+function savedPreference(): {account?: string; range?: ModelRange} {
+  try {
+    const saved = JSON.parse(localStorage.getItem(viewPreference) ?? '{}');
+    const raw = saved.range;
+    const range: ModelRange | undefined = raw?.days === 7 || raw?.days === 30 ? {days:raw.days}
+      : raw?.toDate === true ? {toDate:true}
+        : /^\d{4}-\d{2}$/.test(raw?.month) && /^\d{4}-\d{2}$/.test(raw?.baseline) ? {month:raw.month,baseline:raw.baseline} : undefined;
+    return {account:typeof saved.account === 'string' ? saved.account : '',range};
+  } catch { return {}; }
+}
+
 export default function ModelMetrics() {
-  const [range, setRange] = useState<ModelRange>({days: 7});
+  const [preference] = useState(savedPreference);
+  const [range, setRange] = useState<ModelRange>(preference.range ?? {days:7});
   const [report, setReport] = useState<ModelPortfolio | null>(null);
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState(preference.account ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [order, setOrder] = useState<'amount' | 'drops' | 'gains'>('amount');
+  const [order, setOrder] = useState<'amount' | 'drops' | 'gains'>('drops');
+  const [layout, setLayout] = useState<'workspace' | 'table'>('workspace');
   const abort = useRef<AbortController | null>(null);
   const detailsHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => () => abort.current?.abort(), []);
-  const account = report?.accounts.find(row => row.id === accountId);
   const lastMonth = offsetModelMonth(getKyivDateStr().slice(0, 7), -1);
-  const difference = (row: ModelOverview) => row.current?.total_revenue == null || row.previous?.total_revenue == null ? null : row.current.total_revenue - row.previous.total_revenue;
   const rows = [...(report?.accounts ?? [])].sort((a, b) => {
     if (order === 'amount') return (b.current?.total_revenue ?? -Infinity) - (a.current?.total_revenue ?? -Infinity);
-    const left = difference(a), right = difference(b);
+    const left = modelNetChange(a), right = modelNetChange(b);
     return left === null ? (right === null ? 0 : 1) : right === null ? -1 : order === 'drops' ? left - right : right - left;
   });
+  const account = rows.find(row => row.id === accountId) ?? rows[0];
+  const summary = report ? summarizeModelPortfolio(report) : null;
   const invalidMonths = 'month' in range && (!range.month || !range.baseline || range.baseline >= range.month || range.month > lastMonth || range.baseline < '2016-02');
+  const noMonthDays = 'toDate' in range && getKyivDateStr().endsWith('-01');
+
+  useEffect(() => {
+    try { localStorage.setItem(viewPreference,JSON.stringify({range,account:accountId})); } catch {}
+  }, [range,accountId]);
 
   function chooseRange(next: ModelRange) {
     if (JSON.stringify(next) === JSON.stringify(range)) return;
@@ -88,11 +109,13 @@ export default function ModelMetrics() {
     } finally { if (!request.signal.aborted) setLoading(false); }
   }
 
-  useEffect(() => {
-    if (!accountId || !detailsHeading.current) return;
-    detailsHeading.current.focus({preventScroll: true});
-    detailsHeading.current.scrollIntoView({block: 'nearest'});
-  }, [accountId]);
+  function chooseAccount(id: string) {
+    setAccountId(id);
+    requestAnimationFrame(() => {
+      detailsHeading.current?.focus({preventScroll:true});
+      detailsHeading.current?.scrollIntoView({block:'nearest'});
+    });
+  }
 
   return <div className="ct-page ct-model-metrics">
     <MetricsNavigation />
@@ -100,33 +123,54 @@ export default function ModelMetrics() {
     <section className="ct-mm-panel ct-mm-toolbar" aria-label="Период метрик моделей">
       <div className="ct-mm-period" aria-label="Число дней">
         {([7, 30] as const).map(days => <button key={days} aria-pressed={'days' in range && days === range.days} onClick={() => chooseRange({days})}>{days} дней</button>)}
-        <button aria-pressed={'month' in range} onClick={() => { if ('days' in range) chooseRange({month: lastMonth, baseline: offsetModelMonth(lastMonth, -1)}); }}>Месяцы</button>
+        <button type="button" aria-pressed={'toDate' in range} onClick={() => chooseRange({toDate:true})}>С начала месяца</button>
+        <button aria-pressed={'month' in range} onClick={() => { if (!('month' in range)) chooseRange({month:lastMonth,baseline:offsetModelMonth(lastMonth,-1)}); }}>Месяцы</button>
       </div>
       <p>{report ? `${dateLabel(report.current)} к ${dateLabel(report.previous)}` : 'Завершённые дни · Киев'}</p>
-      <button className="ct-button ct-button-primary" disabled={loading || invalidMonths} onClick={() => void load()}><RefreshCw size={15}/>{loading ? 'Загрузка…' : report ? 'Обновить' : 'Загрузить метрики'}</button>
+      <button className="ct-button ct-button-primary" disabled={loading || invalidMonths || noMonthDays} onClick={() => void load()}><RefreshCw size={15}/>{loading ? 'Загрузка…' : report ? 'Обновить' : 'Загрузить метрики'}</button>
       {'month' in range && <div className="ct-mm-month-inputs"><label>Месяц<input type="month" min="2016-03" max={lastMonth} value={range.month} onChange={event => {
         const month = event.target.value;
         chooseRange({...range, month, baseline: month && range.baseline >= month ? offsetModelMonth(month, -1) : range.baseline});
       }}/></label><label>Сравнить с<input type="month" min="2016-02" max={range.month ? offsetModelMonth(range.month, -1) : lastMonth} value={range.baseline} onChange={event => chooseRange({...range, baseline: event.target.value})}/></label>
       {invalidMonths && <p>Выберите два завершённых месяца. Месяц сравнения должен быть раньше.</p>}</div>}
+      {noMonthDays && <p>В этом месяце пока нет завершённых дней.</p>}
     </section>
     {error && <p className="ct-mm-notice" role="alert">{error}{report ? ' Показан предыдущий снимок.' : ''}</p>}
     {loading && !report && <p className="ct-mm-placeholder" role="status">Загружаем сводку по моделям…</p>}
     {!loading && !report && !error && <p className="ct-mm-placeholder">Загрузите метрики, чтобы сравнить продажи и подписки по моделям.</p>}
-    {report && <section className="ct-mm-panel" aria-label="Сводка по моделям" aria-busy={loading}>
-      <header className="ct-mm-heading"><div><h2>Сводка по моделям</h2><p>NET · после комиссии платформы</p></div><label className="ct-mm-select">Сортировка <select aria-label="Сортировка моделей" value={order} onChange={event => setOrder(event.target.value as typeof order)}><option value="amount">По выручке</option><option value="drops">Крупнейшие просадки</option><option value="gains">Наибольший рост</option></select></label></header>
+    {report && summary && <>
+      <div className="ct-mm-kpis" aria-label="Итоги по моделям">
+        <section className="ct-mm-panel"><span>Выручка · NET{summary.available < report.accounts.length && ` · ${summary.available} из ${report.accounts.length}`}</span><strong>{omMoney(summary.net)}</strong><small>{summary.delta == null ? 'Сравнение недоступно' : `${signedMoney(summary.delta)} к периоду сравнения`}{summary.delta != null && summary.compared < report.accounts.length && ` · ${summary.compared} из ${report.accounts.length}`}</small></section>
+        <section className="ct-mm-panel"><span>Выручка за день · NET</span><strong>{omMoney(summary.daily)}</strong><small>{summary.previousDaily == null ? 'Данные за два периода недоступны' : `Ранее ${omMoney(summary.previousDaily)}`}</small></section>
+        <section className="ct-mm-panel"><span>Модели с просадкой</span><strong>{summary.compared ? `${summary.drops.length} из ${summary.compared}` : '—'}</strong><small>{summary.drops[0] ? `${summary.drops[0].name} · ${signedMoney(modelNetChange(summary.drops[0])!)}` : summary.compared ? 'Среди моделей с полными данными' : 'Сравнение недоступно'}</small></section>
+      </div>
+      <div className="ct-mm-workspace" data-layout={layout}>
+      <section className="ct-mm-panel" aria-label="Сводка по моделям" aria-busy={loading}>
+      <header className="ct-mm-heading ct-mm-list-heading"><div><h2>Сводка по моделям</h2><p>NET · после комиссии платформы</p></div>
+        <div className="ct-mm-list-tools"><div className="ct-mm-period" aria-label="Вид сводки"><button type="button" aria-pressed={layout === 'workspace'} onClick={() => setLayout('workspace')}>Список</button><button type="button" aria-pressed={layout === 'table'} onClick={() => setLayout('table')}>Таблица</button></div>
+          <label className="ct-mm-select">Сортировка <select aria-label="Сортировка моделей" value={order} onChange={event => setOrder(event.target.value as typeof order)}><option value="amount">По выручке</option><option value="drops">Крупнейшие просадки</option><option value="gains">Наибольший рост</option></select></label></div>
+      </header>
       {rows.some(row => row.error) && <p className="ct-mm-notice" role="status">Для части моделей не удалось получить оба периода. Раскройте модель, чтобы увидеть причину.</p>}
-      {rows.length ? <div className="ct-mm-scroll"><table className="ct-mm-table ct-mm-portfolio">
+      {rows.length === 0 && <p className="ct-mm-placeholder">OnlyMonster не вернул доступных аккаунтов OnlyFans.</p>}
+      {rows.length > 0 && layout === 'workspace' && <ul className="ct-mm-model-list">{rows.map(row => {
+        const delta = modelNetChange(row);
+        const change = changeOf(row.current?.total_revenue,row.previous?.total_revenue);
+        return <li key={row.id}><button type="button" aria-label={row.name} aria-pressed={account?.id === row.id} onClick={() => chooseAccount(row.id)}>
+          <ModelAvatar model={row}/><span className="ct-mm-row-name">{row.name}</span><span className="ct-mm-row-net"><strong>{omMoney(row.current?.total_revenue)}</strong><small data-color={change.color}>{delta == null ? '—' : signedMoney(delta)}</small></span>
+        </button></li>;
+      })}</ul>}
+      {rows.length > 0 && layout === 'table' && <div className="ct-mm-scroll"><table className="ct-mm-table ct-mm-portfolio">
         <thead><tr><th>Модель</th><th>Выручка</th><th>Изменение NET</th><th>PPV</th><th>Подписки</th><th>Покупатели</th></tr></thead>
         <tbody>{rows.map(row => {
           const change = changeOf(row.current?.total_revenue, row.previous?.total_revenue);
-          const delta = difference(row);
-          return <tr key={row.id} data-selected={accountId === row.id}><th scope="row"><button className="ct-mm-model" onClick={() => setAccountId(row.id)} aria-pressed={accountId === row.id}><ModelAvatar model={row}/><span>{row.name}</span></button></th>
+          const delta = modelNetChange(row);
+          return <tr key={row.id} data-selected={account?.id === row.id}><th scope="row"><button className="ct-mm-model" onClick={() => chooseAccount(row.id)} aria-pressed={account?.id === row.id}><ModelAvatar model={row}/><span>{row.name}</span></button></th>
             <td>{omMoney(row.current?.total_revenue)}</td><td className="ct-mm-delta">{delta === null ? '—' : signedMoney(delta)} <span className="ct-mm-change" data-color={delta == null || delta === 0 ? undefined : delta > 0 ? 'up' : 'down'}>{change.text}</span></td><td>{omMoney(row.current?.ppv_revenue)}</td><td>{omMoney(row.current?.subs_revenue)}</td><td>{number(row.current?.spenders_count)}</td></tr>;
         })}</tbody>
-      </table></div> : <p className="ct-mm-placeholder">OnlyMonster не вернул доступных аккаунтов OnlyFans.</p>}
-    </section>}
-    {report && account && <ModelDetail key={`${account.id}:${report.current.startDate}:${report.previous.startDate}:${report.generatedAt}`} account={account} report={report} range={range} headingRef={detailsHeading}/>}
+      </table></div>}
+    </section>
+    {account && <ModelDetail key={`${account.id}:${report.current.startDate}:${report.current.endDate}:${report.previous.startDate}`} account={account} accounts={report.accounts} report={report} range={range} headingRef={detailsHeading}/>}
+    </div></>}
   </div>;
 }
 
@@ -134,18 +178,26 @@ function ModelAvatar({model}: {model: ModelOverview}) {
   return <span className="ct-mm-avatar"><UserRound size={15}/>{model.avatar && <img src={model.avatar} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => {event.currentTarget.style.display = 'none';}}/>}</span>;
 }
 
-function ModelDetail({ account, report, range, headingRef }: {
-  account: ModelOverview; report: ModelPortfolio; range: ModelRange; headingRef: React.Ref<HTMLHeadingElement>;
+function ModelDetail({ account, accounts, report, range, headingRef }: {
+  account: ModelOverview; accounts: ModelOverview[]; report: ModelPortfolio; range: ModelRange; headingRef: React.Ref<HTMLHeadingElement>;
 }) {
-  const [view, setView] = useState<'overview' | 'audience' | 'prices'>('overview');
+  const [view, setView] = useState<'overview' | 'audience' | 'prices' | 'checks'>('overview');
+  const [checkDraft, setCheckDraft] = useState<{title:string; plan:string} | null>(null);
   const [priceReport, setPriceReport] = useState<ModelPriceReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const abort = useRef<AbortController | null>(null);
+  const dailyPanel = useRef<HTMLElement>(null);
   useEffect(() => () => abort.current?.abort(), []);
   const observations = account.current && account.previous ? modelObservations(account.current, account.previous) : [];
   const changes = account.current && account.previous ? revenueChanges(account.current, account.previous) : [];
-  const views = [{id: 'overview', name: 'Динамика'}, {id: 'audience', name: 'Аудитория'}, {id: 'prices', name: 'Цены и рассылки'}] as const;
+  const views = [{id:'overview',name:'Динамика'}, {id:'audience',name:'Аудитория'}, {id:'prices',name:'Цены и рассылки'}, {id:'checks',name:'Проверки'}] as const;
+  const delta = modelNetChange(account);
+  const change = changeOf(account.current?.total_revenue,account.previous?.total_revenue);
+  const mainDriver = changes.find(row => delta !== null && Math.sign(row.amount) === Math.sign(delta));
+  const mainSignal = mainDriver ? observations.find(signal => modelFields[signal.field] === mainDriver.label) : undefined;
+  const peak = Math.max(1,...changes.map(row => Math.abs(row.amount)));
+  const ppv = priceReport && modelPpvDrivers(priceReport);
 
   async function loadPrices() {
     abort.current?.abort();
@@ -156,42 +208,66 @@ function ModelDetail({ account, report, range, headingRef }: {
     try {
       const query = modelRangeParams(range, 'model-prices', account.id);
       const result = await getModelReport<ModelPriceReport>(query, request.signal);
-      if (result.current.endDate !== report.current.endDate) throw Error('Начался новый отчётный день. Обновите сводку и снова откройте цены.');
+      if (result.current.endDate !== report.current.endDate || result.previous.endDate !== report.previous.endDate) throw Error('Начался новый отчётный день. Обновите сводку и снова откройте цены.');
       if (!request.signal.aborted) setPriceReport(result);
     } catch (reason) {
       if (!request.signal.aborted) setError(modelErrorLabel(reason));
     } finally { if (!request.signal.aborted) setLoading(false); }
   }
 
+  function prepareCheck(price: boolean) {
+    setCheckDraft(price ? {title:'Сравнить две цены одного оффера',plan:'Сопоставить две группы получателей и сравнить выручку на 100 отправок через 24 и 72 часа.'}
+      : {title:mainDriver ? `Проверить изменение · ${mainDriver.label}` : 'Проверить изменение выручки',plan:mainSignal?.check ?? 'Сверить дневную динамику и объём покупок за выбранные периоды.'});
+    setView('checks');
+  }
+
+  function jumpToDays() {
+    dailyPanel.current?.scrollIntoView({block:'start'});
+    if (!loading && !priceReport) void loadPrices();
+  }
+
   return <section className="ct-mm-detail" aria-labelledby="model-insights-heading">
-    <header className="ct-mm-model-title"><ModelAvatar model={account}/><div><h2 id="model-insights-heading" ref={headingRef} tabIndex={-1}>{account.name}</h2><p>{dateLabel(report.current)} к {dateLabel(report.previous)}</p></div></header>
-    <div className="ct-mm-period ct-mm-detail-tabs" aria-label="Разделы статистики модели">{views.map(tab => <button key={tab.id} aria-pressed={view === tab.id} onClick={() => setView(tab.id)}>{tab.name}</button>)}</div>
+    <div className="ct-mm-panel ct-mm-inspector">
+      <header className="ct-mm-model-title"><ModelAvatar model={account}/><div><h2 id="model-insights-heading" ref={headingRef} tabIndex={-1}>{account.name}</h2><p>{dateLabel(report.current)} к {dateLabel(report.previous)}</p></div>
+        <div className="ct-mm-inspector-net"><strong>{omMoney(account.current?.total_revenue)}</strong><span className="ct-mm-change" data-color={change.color}>{delta == null ? 'Изменение недоступно' : `${signedMoney(delta)} · ${change.text}`}</span></div>
+      </header>
+      <div className="ct-mm-period ct-mm-detail-tabs" aria-label="Разделы статистики модели">{views.map(tab => <button type="button" key={tab.id} aria-pressed={view === tab.id} onClick={() => setView(tab.id)}>{tab.name}</button>)}</div>
+      {view === 'overview' && <div className="ct-mm-inspector-body">
+        {mainDriver && <div className="ct-mm-main-signal" data-color={mainDriver.amount < 0 ? 'down' : 'up'}><strong>{mainDriver.amount < 0 ? 'Главная просадка' : 'Главный источник роста'} · {mainDriver.label} · {signedMoney(mainDriver.amount)}</strong>
+          {mainSignal && <p>{valueLabel(mainSignal.field,mainSignal.previous)} → {valueLabel(mainSignal.field,mainSignal.current)} · {mainSignal.check}</p>}</div>}
+        {changes.length > 0 && <div><h3>Из чего сложилась разница NET</h3>
+          <dl className="ct-mm-impact">{changes.map(row => <div key={row.label} data-color={row.amount < 0 ? 'down' : 'up'}><dt>{row.label}</dt>
+            <dd><span className="ct-mm-impact-track" aria-hidden="true"><i style={{width:`${Math.abs(row.amount)/peak*46}%`}}/></span><strong>{signedMoney(row.amount)}</strong></dd></div>)}</dl></div>}
+        <div className="ct-mm-actions"><button type="button" className="ct-button ct-button-primary" onClick={() => prepareCheck(false)}>Что проверить</button><button type="button" className="ct-button" onClick={jumpToDays}>Разрез по дням</button></div>
+      </div>}
+    </div>
     {account.error && <p className="ct-mm-notice" role="status">{account.error}</p>}
     {view === 'overview' && <div className="ct-mm-detail-grid">
       <section className="ct-mm-panel"><header className="ct-mm-heading"><h3>Сравнение периодов</h3></header>
         <ComparisonTable fields={performanceFields} account={account} periods={report}/>
       </section>
-      <div className="ct-mm-stack">
-      {changes.length > 0 && <section className="ct-mm-panel"><header className="ct-mm-heading"><h3>Из чего сложилась разница NET</h3></header>
-        <dl className="ct-mm-source-deltas">{changes.map(change => <div key={change.label}><dt>{change.label}</dt><dd data-color={change.amount < 0 ? 'down' : change.amount > 0 ? 'up' : undefined}>{signedMoney(change.amount)}</dd></div>)}</dl>
-      </section>}
       <section className="ct-mm-panel"><header className="ct-mm-heading"><h3>Что изменилось</h3></header>
         {observations.length ? <ul className="ct-mm-signals">{observations.map(signal => <li key={signal.field} data-positive={signal.change > 0}>
           {signal.change > 0 ? <TrendingUp size={17}/> : <AlertCircle size={17}/>}
           <div><strong>{modelFields[signal.field]} · {percent(signal.change)}</strong><p>{valueLabel(signal.field, signal.previous)} → {valueLabel(signal.field, signal.current)}</p><p>{signal.check}</p></div>
         </li>)}</ul> : <p className="ct-mm-note">{account.current && account.previous ? 'Заметных изменений по основным показателям нет.' : 'Для выводов нужны данные за оба периода.'}</p>}
       </section>
-      </div>
     </div>}
     {view === 'audience' && <section className="ct-mm-panel"><header className="ct-mm-heading"><div><h3>Новые и существующие подписчики</h3><p>Конверсия показывает, какая доля новых подписчиков заплатила в том же периоде, включая оплату подписки.</p></div></header>
       <ComparisonTable fields={audienceFields} account={account}/>
     </section>}
-    <section className="ct-mm-panel" aria-label={view === 'prices' ? 'Цены PPV' : view === 'audience' ? 'Покупатели PPV' : 'Сравнение по дням'} aria-busy={loading}>
+    {view === 'checks' && <ModelMetricChecks account={account} accounts={accounts} suggestion={checkDraft} clearSuggestion={() => setCheckDraft(null)}/>}
+    {view !== 'checks' && <section ref={dailyPanel} className="ct-mm-panel" aria-label={view === 'prices' ? 'Цены PPV' : view === 'audience' ? 'Покупатели PPV' : 'Сравнение по дням'} aria-busy={loading}>
       <header className="ct-mm-heading"><div><h3>{view === 'prices' ? 'По каким ценам покупают PPV' : view === 'audience' ? 'Покупатели PPV' : 'Продажи по дням'}</h3><p>Транзакции OnlyMonster · GROSS</p></div><button className="ct-button" disabled={loading} onClick={() => void loadPrices()}><ChartNoAxesCombined size={15}/>{loading ? 'Загрузка…' : priceReport ? 'Обновить покупки' : view === 'prices' ? 'Показать покупки по ценам' : 'Загрузить транзакции'}</button></header>
       {error && <p className="ct-mm-notice" role="alert">{error}</p>}
+      {view === 'overview' && ppv && <div className="ct-mm-ppv-summary" aria-label="Драйверы покупок PPV">
+        <div><span>Покупки PPV</span><strong>{number(ppv.previous.count)} → {number(ppv.current.count)}</strong></div>
+        <div><span>Средняя покупка · GROSS</span><strong>{omMoney(ppv.previous.check)} → {omMoney(ppv.current.check)}</strong></div>
+        <div><span>Покупок на покупателя</span><strong>{number(ppv.previous.frequency)} → {number(ppv.current.frequency)}</strong></div>
+      </div>}
       {priceReport && (view === 'prices' ? <PriceDetails report={priceReport}/> : <ModelSalesBreakdown report={priceReport} view={view}/>)}
-    </section>
-    <div hidden={view !== 'prices'}><ModelCampaignPrices query={modelRangeParams(range, 'model-campaigns', account.id).toString()} period={report} load={getModelReport} loadMass={getModelReport} errorLabel={modelErrorLabel}/></div>
+    </section>}
+    <div hidden={view !== 'prices'}><ModelCampaignPrices query={modelRangeParams(range, 'model-campaigns', account.id).toString()} period={report} load={getModelReport} loadMass={getModelReport} errorLabel={modelErrorLabel} onCheck={() => prepareCheck(true)}/></div>
   </section>;
 }
 

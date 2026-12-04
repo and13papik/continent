@@ -50,6 +50,8 @@ function DailyComparison({report}: {report: ModelPriceReport}) {
   const delta = (current?: number, previous?: number) => current === undefined || previous === undefined ? '—'
     : `${current > previous ? '+' : current < previous ? '−' : ''}${omMoney(Math.abs(current - previous))}`;
   const row = picked === null ? null : days[picked];
+  const notable = days.flatMap((day,index) => day.current && day.previous ? [{index,day,delta:day.current[field]-day.previous[field]}] : [])
+    .filter(item => item.delta !== 0).sort((a,b) => Math.abs(b.delta)-Math.abs(a.delta)).slice(0,3);
   return <div className="ct-mm-chart-panel">
     <header><div className="ct-mm-chart-legend"><span>Ранее</span><span>Сейчас</span></div><label>Показатель <select aria-label="Продажи по дням" value={field} onChange={event => setField(event.target.value as 'ppvGross' | 'gross')}><option value="gross">Все покупки</option><option value="ppvGross">PPV</option></select></label></header>
     {report.unknownAmounts > 0 && <p className="ct-mm-note ct-mm-inline-note">Транзакции без суммы исключены.</p>}
@@ -61,6 +63,10 @@ function DailyComparison({report}: {report: ModelPriceReport}) {
       </button>;
     })}</div>
     <div className="ct-mm-chart-labels"><span>День 1</span><strong aria-live="polite">{row ? `${dayLabel(row.previous?.date)} ${omMoney(row.previous?.[field])} → ${dayLabel(row.current?.date)} ${omMoney(row.current?.[field])} · ${delta(row.current?.[field], row.previous?.[field])}` : ''}</strong><span>День {days.length}</span></div>
+    {notable.length > 0 && <div className="ct-mm-notable-days"><h4>Дни с наибольшим изменением</h4>
+      <div className="ct-mm-actions">{notable.map(item => <button key={item.index} type="button" className="ct-button" aria-pressed={picked === item.index} onClick={() => setPicked(item.index)}>
+        {dayLabel(item.day.current?.date)} <strong data-color={item.delta < 0 ? 'down' : 'up'}>{delta(item.day.current?.[field],item.day.previous?.[field])}</strong>
+      </button>)}</div></div>}
     <details className="ct-mm-day-table"><summary>Все дни и разница</summary><div className="ct-mm-scroll"><table className="ct-mm-table">
       <thead><tr><th>День периода</th><th>Ранее</th><th>Сейчас</th><th>Разница</th></tr></thead><tbody>{days.map(day => <tr key={day.number}><th scope="row">{day.number}</th><td>{dayLabel(day.previous?.date)} · {omMoney(day.previous?.[field])}</td><td>{dayLabel(day.current?.date)} · {omMoney(day.current?.[field])}</td><td>{delta(day.current?.[field], day.previous?.[field])}</td></tr>)}</tbody>
     </table></div></details>

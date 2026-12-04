@@ -24,15 +24,15 @@ function remember<T>(map: Map<string, {at: number; value: T}>, key: string, valu
   if (map.size > 64) map.delete(map.keys().next().value!);
 }
 
-async function onlyMonster(path: string, token: string, deadline: number, timeout = 9000) {
+export async function onlyMonster(path: string, token: string, deadline: number, timeout = 9000) {
   const time = Math.min(timeout, deadline - Date.now());
   if (time <= 0) throw Error('OnlyMonster не успел вернуть все данные.');
   const response = await fetch(`https://omapi.onlymonster.ai/api/v0/${path}`, {
     headers: {'x-om-auth-token': token}, signal: AbortSignal.timeout(time), redirect: 'error',
   });
   if (!response.ok) {
-    const campaignScope = path.includes('/priority-mass-message-campaigns?') ? 'priority_mass_messages.view'
-      : path.includes('/mass-messages?') ? 'mass_messages.view' : '';
+    const campaignScope = /\/priority-mass-message-campaigns[?/]/.test(path) ? 'priority_mass_messages.view'
+      : /\/mass-messages[?/]/.test(path) ? 'mass_messages.view' : '';
     if (response.status === 403 && campaignScope) {
       const body = await response.json().catch(() => null);
       if (body?.code === 'API_KEY_PERMISSION_DENIED') throw Error(`Для этого отчёта выдай ключу OnlyMonster право ${campaignScope}.`);
@@ -67,6 +67,26 @@ export function modelMonthWindows(today: string, month: unknown, baseline: unkno
     current: makeWindow(`${month}-01`, `${offsetModelMonth(month, 1)}-01`),
     previous: makeWindow(`${baseline}-01`, `${offsetModelMonth(baseline, 1)}-01`),
   };
+}
+
+export function modelMonthToDateWindows(today: string) {
+  const month = today.slice(0,7);
+  const currentStart = `${month}-01`;
+  const previousStart = `${offsetModelMonth(month,-1)}-01`;
+  const previousDays = (Date.parse(currentStart)-Date.parse(previousStart))/86400000;
+  const days = Math.min(Number(today.slice(8))-1,previousDays);
+  if (days < 1) return null;
+  return {
+    current:makeWindow(currentStart,offsetShiftDate(currentStart,days)),
+    previous:makeWindow(previousStart,offsetShiftDate(previousStart,days)),
+  };
+}
+
+export async function modelAccountExists(id: string) {
+  const token = await getOmToken();
+  if (isPlaceholderToken(token)) throw Error('Основной ключ OnlyMonster не подключён.');
+  const identity = createHash('sha256').update(token).digest('hex');
+  return (await loadAccounts(token,identity,Date.now()+10000)).some(account => account.id === id);
 }
 
 async function loadAccounts(token: string, identity: string, deadline: number) {
@@ -259,9 +279,10 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
   const detail = resource !== 'model-metrics';
   if (detail && (typeof query.account !== 'string' || !/^\d{1,19}$/.test(query.account))) return {status: 400, payload: {success: false, error: 'Выберите модель.'}};
   const today = getKyivDateStr();
-  const windows = query.month !== undefined || query.baseline !== undefined ? modelMonthWindows(today, query.month, query.baseline)
+  const windows = query.mtd === '1' ? modelMonthToDateWindows(today)
+    : query.month !== undefined || query.baseline !== undefined ? modelMonthWindows(today, query.month, query.baseline)
     : query.days === '7' || query.days === '30' ? modelWindows(today, Number(query.days) as 7 | 30) : null;
-  if (!windows) return {status: 400, payload: {success: false, error: 'Выберите 7 или 30 дней либо два завершённых месяца, сначала более поздний.'}};
+  if (!windows) return {status: 400, payload: {success: false, error: query.mtd === '1' ? 'В этом месяце пока нет завершённых дней.' : 'Выберите 7 или 30 дней либо два завершённых месяца, сначала более поздний.'}};
   const {current, previous} = windows;
   const campaignView = resource === 'model-campaigns' ? query.campaignView : undefined;
   const window = campaignView === 'current-mass' ? current : campaignView === 'previous-mass' ? previous : null;
@@ -280,7 +301,7 @@ export async function modelMetrics(query: Record<string, unknown>, resource: str
     const identity = createHash('sha256').update(token).digest('hex');
     const campaignKey = resource === 'model-campaigns' ? await readOmCampaignKey() : null;
     const campaignIdentity = campaignKey ? createHash('sha256').update(campaignKey).digest('hex') : '';
-    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${resource}:${detail ? query.account : ''}:${campaignIdentity}:${campaignView === 'first' ? 'first' : ''}`;
+    const key = `${identity}:${current.startDate}:${current.endDate}:${previous.startDate}:${previous.endDate}:${resource}:${detail ? query.account : ''}:${campaignIdentity}:${campaignView === 'first' ? 'first' : ''}`;
     const cached = window ? undefined : reports.get(key);
     if (cached && Date.now() - cached.at < 120000) return {status: 200, payload: cached.value};
     const pending = window ? undefined : flights.get(key);
