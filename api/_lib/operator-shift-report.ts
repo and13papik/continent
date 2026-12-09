@@ -59,7 +59,11 @@ async function loadIdentities(token: string) {
     (async () => {
       try {
         const rows = arrayBody(await get('accounts', token), ['accounts','data','results','items']);
-        return rows.map(row => ({id:String(row.id ?? row.account_id ?? ''),name:String(row.name || row.title || row.model_name || row.username || `Анкета #${row.id}`),avatar:avatar(row)})).filter(row=>row.id);
+        return rows.map(row => ({
+          id:String(row.id ?? row.account_id ?? ''),name:String(row.name || row.title || row.model_name || row.username || `Анкета #${row.id}`),avatar:avatar(row),
+          platform:typeof row.platform === 'string' ? row.platform : undefined,
+          platformAccountId:String(row.platform_account_id ?? ''),username:String(row.username ?? ''),label:String(row.custom_label ?? ''),
+        })).filter(row=>row.id);
       } catch { warnings.push('Названия и фото анкет временно недоступны.'); return []; }
     })(),
   ]);
