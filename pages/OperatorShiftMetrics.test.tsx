@@ -32,4 +32,26 @@ describe('manual-only metrics screen',()=>{
     await act(async()=>{button('Обновить').props.onClick();});
     expect(renderer.root.findByProps({role:'alert'}).children.join('')).toContain('не обновился');expect(renderer.root.findAllByProps({'aria-label':'Статистика First'}).length).toBeGreaterThan(0);
   });
+  it('imports just the current shift, hides purchases by default and opens one chat on request',async()=>{
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({...report(),accounts:[{id:'110',name:'Model',avatar:'',platform:'onlyfans'}]}));
+    await mount();
+    act(()=>button('PPV без покупки').props.onClick());
+    const csv=[
+      'Send Date,Account,Sender,Fan,Fan ID,Price,Purchased,Message ID',
+      '2026-12-03 09:00:00,Model,First,Fan A,123,9,No,400',
+      '2026-12-03 09:02:00,Model,Second,Fan B,124,9,Yes,401',
+      '2026-12-02 09:00:00,Model,First,Fan C,125,9,No,402',
+    ].join('\n');
+    const bytes=new TextEncoder().encode(csv);
+    await act(async()=>renderer.root.findByProps({'aria-label':'Загрузить выгрузку Message Tracker'}).props.onChange({target:{files:[{size:bytes.length,arrayBuffer:async()=>bytes.buffer}]}}));
+    const rows=renderer.root.findAllByProps({className:'ppv-chat-row'});
+    expect(rows).toHaveLength(1);
+    expect(rows[0].findByType('strong').children).toContain('Fan A');
+    act(()=>rows[0].props.onClick());expect(fetch).toHaveBeenCalledTimes(1);
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({success:true,partial:false,messages:[{id:'400',at:'2026-12-03T07:00:00Z',outgoing:true,text:'Example',price:9,purchase:'unpaid',attachments:0}]}));
+    await act(async()=>button('Открыть диалог').props.onClick());
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(fetch).mock.calls[1][1]).toMatchObject({method:'POST',body:JSON.stringify({accountId:'110',fanId:'123',messageId:'400'})});
+    expect(renderer.root.findByProps({'data-anchor':true}).props.className).toBe('ppv-message');
+  });
 });

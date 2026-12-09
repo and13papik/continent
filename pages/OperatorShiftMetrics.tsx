@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Search, UserRound } from 'lucide-react';
+import { MessageCircle, RefreshCw, Search, UserRound } from 'lucide-react';
 import { OnlyMonsterOperators, omMoney } from '../components/OnlyMonsterOperators';
 import { getCurrentKyivShift, getCurrentKyivShiftIndex, getKyivDateStr, getShiftRangeForDate, SHIFTS_CONFIG } from '../api/_lib/shifts';
 import { operatorIsInactive, shiftMetricTotal, type OperatorShiftReport, type ShiftOperator } from '../operatorShiftMetrics';
 import OperatorMetricDetails from '../components/OperatorMetricDetails';
 import MetricsNavigation from '../components/MetricsNavigation';
+import PpvReview from '../components/PpvReview';
 import './Metrics.css';
 import './OperatorShiftMetrics.css';
 
@@ -15,12 +16,13 @@ const timestamp = (value: string) => new Date(value).toLocaleString('ru-RU',{tim
 type SortKey = 'messages_count' | 'earnings' | 'reply_time_avg' | 'paid_messages_count' | 'sold_messages_count';
 const sortLabels: Record<SortKey, string> = { messages_count: 'по сообщениям', earnings: 'по доходу', reply_time_avg: 'по времени ответа', paid_messages_count: 'по отправленным PPV', sold_messages_count: 'по проданным PPV' };
 
-export default function OperatorShiftMetrics({modelAccess = false}: {modelAccess?: boolean}) {
+export default function OperatorShiftMetrics({modelAccess = false, reviewerId}: {modelAccess?: boolean; reviewerId?:string}) {
   const [date,setDate]=useState(operationalDate),[shift,setShift]=useState(getCurrentKyivShiftIndex);
   const [view,setView]=useState<'cards'|'list'>('cards'),[search,setSearch]=useState(''),[sort,setSort]=useState<SortKey>('messages_count'),[ascending,setAscending]=useState(false);
   const [request,setRequest]=useState(0),[snapshot,setSnapshot]=useState<{key:string;report:OperatorShiftReport}|null>(null);
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[selected,setSelected]=useState<ShiftOperator|null>(null);
   const [activeOnly, setActiveOnly] = useState(false);
+  const [review,setReview]=useState<{operator?:{id:string;name:string}}|null>(null);
   const key=`${date}:${shift}`,data=snapshot?.key===key?snapshot.report:null;
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -60,7 +62,7 @@ export default function OperatorShiftMetrics({modelAccess = false}: {modelAccess
   const changeDay=(next:string)=>{if(/^\d{4}-\d{2}-\d{2}$/.test(next))setDate(next);};
   return <div className="ct-page om-workspace om-manual-metrics">
     {modelAccess && <MetricsNavigation />}
-    <header className="ct-page-heading"><div><h1>Метрика операторов</h1><p className="om-muted">OnlyMonster · отчёт по выбранной смене · время Киева</p></div><button className="ct-button ct-button-primary" disabled={loading} onClick={()=>setRequest(n=>n+1)}><RefreshCw size={15}/>{loading?'Загрузка…':'Обновить'}</button></header>
+    <header className="ct-page-heading"><div><h1>Метрика операторов</h1><p className="om-muted">OnlyMonster · отчёт по выбранной смене · время Киева</p></div><div className="om-actions"><button className="ct-button" type="button" onClick={()=>setReview({})}><MessageCircle size={15}/>PPV без покупки</button><button className="ct-button ct-button-primary" disabled={loading} onClick={()=>setRequest(n=>n+1)}><RefreshCw size={15}/>{loading?'Загрузка…':'Обновить'}</button></div></header>
     <section className="om-metric-selection" aria-label="Выбор смены">
       <div className="om-section-heading"><div className="om-actions"><div className="om-segment"><button aria-pressed={date===operationalDate()} onClick={()=>changeDay(operationalDate())}>Сегодня</button><button aria-pressed={date===dayBefore(operationalDate())} onClick={()=>changeDay(dayBefore(operationalDate()))}>Вчера</button></div><label>Дата начала смены<input aria-label="Дата метрик" type="date" max={getKyivDateStr()} value={date} onChange={e=>changeDay(e.target.value)}/></label></div><span className="om-muted">Обновление вручную</span></div>
       <div className="om-manual-shifts">{SHIFTS_CONFIG.map((item,index)=>{
@@ -86,7 +88,8 @@ export default function OperatorShiftMetrics({modelAccess = false}: {modelAccess
       <p className="om-metric-note">NET ≈ — расчёт после комиссии 20% от продаж PPV, постов и чаевых. «Конверсия PPV» — отношение проданных к отправленным за этот интервал; покупки могут относиться к более ранним сообщениям. «—» означает, что показатель не предоставлен или его нельзя корректно объединить.</p>
     </>}
     <dialog ref={dialog} className="om-metric-drawer" onCancel={()=>setSelected(null)} onClose={()=>setSelected(null)} onClick={e=>{if(e.target===e.currentTarget)setSelected(null);}} aria-labelledby="operator-metrics-title">
-      {selected&&data&&<OperatorMetricDetails operator={selected} report={data} models={renderModels(selected)} modelAvatars={renderModels(selected,true)} formatDuration={duration} onClose={()=>setSelected(null)}/>}
+      {selected&&data&&<OperatorMetricDetails operator={selected} report={data} models={renderModels(selected)} modelAvatars={renderModels(selected,true)} formatDuration={duration} onClose={()=>setSelected(null)} onReviewPpv={()=>{setSelected(null);setReview({operator:{id:selected.user_id,name:selected.name}});}}/>}
     </dialog>
+    <PpvReview options={review} onClose={()=>setReview(null)} range={review?getShiftRangeForDate(date,shift):null} date={date} accounts={data?.accounts || []} reviewerId={reviewerId}/>
   </div>;
 }

@@ -73,7 +73,7 @@ function DashboardApp({ user, theme, setTheme }: { user: SignedInUser; theme: Th
         <Routes>
               <Route path="/" element={<Dashboard state={state} updateState={updateState} headerControls={headerControls} />} />
               <Route path="/operator-payroll" element={<OperatorPayroll state={state} updateState={updateState} />} />
-              <Route path="/metrics" element={<OperatorShiftMetrics modelAccess={userRole === 'owner'} />} />
+              <Route path="/metrics" element={<OperatorShiftMetrics modelAccess={userRole === 'owner'} reviewerId={user.id} />} />
               <Route path="/metrics/models" element={userRole === 'owner' ? <ModelMetrics /> : <Navigate to="/metrics" replace />} />
               <Route path="/add-income" element={<AddIncome state={state} updateState={updateState} />} />
               <Route path="/advance-request" element={<AdvanceRequest state={state} updateState={updateState} />} />

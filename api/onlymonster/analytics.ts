@@ -1,5 +1,6 @@
 import { loadOperatorShiftReport, validShiftSelection } from '../_lib/operator-shift-report.js';
 import { operatorShiftHistory } from '../_lib/operator-shift-history.js';
+import { ppvReviewChat } from '../_lib/ppv-review-chat.js';
 import { modelAttention, modelMetrics } from '../_lib/model-metrics.js';
 import { requireSession } from '../_lib/auth.js';
 import { getOmToken, isPlaceholderToken } from '../_lib/om-store.js';
@@ -1985,9 +1986,9 @@ export default async function handler(req: any, res: any) {
     } catch (e) {}
   }
 
-  // Only the manually requested shift report is enabled. Legacy live/account
-  // resources stay disabled even when an old client calls this endpoint.
+  // Serve reports on demand. Legacy live resources remain disabled.
   res.setHeader('Cache-Control', 'no-store');
+  if (queryParams.resource === 'ppv-review-chat') return ppvReviewChat(req,res);
   if (['model-metrics', 'model-prices', 'model-campaigns', 'model-attention'].includes(queryParams.resource)) {
     if (method !== 'GET') return sendJson(res, 405, {error: 'Method not allowed'});
     if (actor.role !== 'owner') return sendJson(res, 403, {success: false, error: 'Доступно только овнеру.'});

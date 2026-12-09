@@ -1,6 +1,6 @@
 import { aggregateAnalysis, metricNumber, rowModels, type Metrics, type RawMetric } from './shiftAnalysis.js';
 
-export interface MetricIdentity { id: string; name: string; avatar: string }
+export interface MetricIdentity { id: string; name: string; avatar: string; platform?: string; platformAccountId?: string; username?: string; label?: string }
 export interface ShiftOperator {
   user_id: string; name: string; avatar: string; creator_ids: string[];
   messages_count: number | null; paid_messages_count: number | null; sold_messages_count: number | null;
