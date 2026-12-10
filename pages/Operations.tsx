@@ -3,6 +3,9 @@ import { createPortal } from 'react-dom';
 import { AppState, OperationType, OperationRecord, Platform, IncomeRecord } from '../types';
 import { ICONS, OPERATION_META, PLATFORM_NAMES } from '../constants';
 import { findPeriodIdByDate } from '../store';
+import { periodModelNames } from '../financialCalculations';
+import { dateInPeriod } from '../monthSetup';
+import { getKyivDateStr } from '../api/_lib/shifts';
 import { OnlyFansLogo, PayPalLogo } from '../components/ServiceLogos';
 import './Operations.css';
 
@@ -33,8 +36,15 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
   const [amount, setAmount] = useState('');
   const [comment, setComment] = useState('');
   const [platform, setPlatform] = useState<Platform | 'all'>('all');
-  const [eventDate, setEventDate] = useState(new Date().toISOString().split('T')[0]);
+  const [eventDate, setEventDate] = useState('');
   const [targetPeriodId, setTargetPeriodId] = useState(state.selectedPeriodId);
+  const datedPeriodId = findPeriodIdByDate(eventDate, state.accountingPeriods);
+  const finalPeriodId = datedPeriodId || targetPeriodId;
+  const finalPeriod = state.accountingPeriods.find(p => p.id === finalPeriodId);
+  const refund = type === 'refund';
+  const refundPeriod = refund && datedPeriodId && finalPeriod && dateInPeriod(finalPeriod, eventDate) ? finalPeriod : undefined;
+  const operationModels = refund ? refundPeriod ? periodModelNames(state, refundPeriod.id) : [] : currentModels;
+  const operationOperators = refundPeriod ? refundPeriod.operators || state.operators : currentOperators;
 
   // Sync selected period
   useEffect(() => {
@@ -46,6 +56,9 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
   const [editingOp, setEditingOp] = useState<OperationRecord | null>(null);
   const [editingAmount, setEditingAmount] = useState('');
   const [editingComment, setEditingComment] = useState('');
+  const [editingModel, setEditingModel] = useState('');
+  const editingRefund = editingOp?.type === 'refund';
+  const editingModels = editingRefund ? periodModelNames(state, editingOp.periodId) : [];
   
   // Filters
   const [activeFilter, setActiveFilter] = useState<OperationType | 'all' | 'income'>('all');
@@ -63,27 +76,24 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
 
   const handleSubmit = () => {
     setFormError('');
-    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) { setFormError('Введите сумму больше нуля.'); return; }
-    if (!operator || !amount || !eventDate) {
-      alert('Заполните обязательные поля');
-      return;
+    const operationAmount = Number(amount);
+    if (!Number.isFinite(operationAmount) || operationAmount <= 0) { setFormError('Введите сумму больше нуля.'); return; }
+    if (!operationOperators.includes(operator)) { setFormError('Выберите оператора.'); return; }
+    if (refund && !refundPeriod) {
+      setFormError('Выберите дату возврата в существующем расчётном месяце.'); return;
     }
-    
-    if (type === 'refund' && !targetModel) {
-      alert('Для возврата необходимо выбрать модель');
-      return;
+    if (!eventDate) { setFormError('Укажите дату операции.'); return; }
+    if (finalPeriod?.status !== 'open') { setFormError('Выбранная дата относится к закрытому периоду.'); return; }
+    if (refund && !operationModels.includes(targetModel)) {
+      setFormError('Выберите анкету возврата за месяц указанной даты.'); return;
     }
-
-    const finalPeriodId = findPeriodIdByDate(eventDate, state.accountingPeriods) || targetPeriodId;
-
-    if (state.accountingPeriods.find(p => p.id === finalPeriodId)?.status !== 'open') { setFormError('Выбранная дата относится к закрытому периоду.'); return; }
 
     const newOp: OperationRecord = {
-      id: String(Date.now()),
+      id: crypto.randomUUID(),
       type,
       operator,
-      model: (type === 'refund' || !!targetModel) ? targetModel : undefined,
-      amount: parseFloat(amount),
+      model: operationModels.includes(targetModel) ? targetModel : undefined,
+      amount: operationAmount,
       comment,
       date: eventDate,
       createdAt: new Date().toISOString(),
@@ -107,22 +117,32 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
     setEditingOp(op);
     setEditingAmount(String(op.amount));
     setEditingComment(op.comment || '');
+    setEditingModel(op.model?.trim() ? op.model : '');
   };
 
   const handleUpdate = () => {
     if (!editingOp) return;
-    const updAmount = parseFloat(editingAmount);
-    if (!Number.isFinite(updAmount)) {
-      alert('Некорректная сумма');
+    setFormError('');
+    const updatedAmount = Number(editingAmount);
+    if (!editingAmount.trim() || !Number.isFinite(updatedAmount) || (editingRefund && updatedAmount <= 0)) {
+      setFormError(editingRefund ? 'Введите сумму возврата больше нуля.' : 'Введите корректную сумму.');
       return;
     }
+    if (activePeriod?.status !== 'open') { setFormError('Этот период закрыт.'); return; }
+    if (editingRefund && !editingModels.includes(editingModel)) { setFormError('Выберите анкету возврата.'); return; }
 
-    if (updateState(prev => ({
-      ...prev,
-      operationsData: prev.operationsData.map(o => 
-        o.id === editingOp.id ? { ...o, amount: updAmount, comment: editingComment, updatedAt: new Date().toISOString() } : o
-      )
-    })) === false) return;
+    let updated = false;
+    const saved = updateState(prev => {
+      const current = prev.operationsData.find(op => op.id === editingOp.id);
+      if (!current || current.updatedAt !== editingOp.updatedAt || current.periodId !== editingOp.periodId ||
+          current.type !== editingOp.type || prev.accountingPeriods.find(p => p.id === current.periodId)?.status !== 'open') return prev;
+      const operation = { ...current, amount: updatedAmount, comment: editingComment, updatedAt: new Date().toISOString() };
+      if (editingRefund) operation.model = editingModel;
+      updated = true;
+      return {...prev, operationsData: prev.operationsData.map(op => op.id === current.id ? operation : op)};
+    });
+    if (saved === false) return;
+    if (!updated) { setFormError('Запись или период изменились. Откройте операцию заново.'); return; }
     setEditingOp(null);
   };
 
@@ -227,7 +247,12 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
   return <div className="ct-page ct-operations">
     <header className="ct-page-heading">
       <div><h1>Операции</h1><p className="ct-muted">Начисления, выплаты и корректировки персонала</p></div>
-      <button className="ct-button ct-button-primary" disabled={locked} onClick={() => { setFormError(''); setCreating(true); }}><ICONS.Plus size={17} />Новая операция</button>
+      <button className="ct-button ct-button-primary" disabled={locked} onClick={() => {
+        const today = getKyivDateStr();
+        setEventDate(activePeriod && dateInPeriod(activePeriod, today) ? today : '');
+        setFormError('');
+        setCreating(true);
+      }}><ICONS.Plus size={17} />Новая операция</button>
     </header>
 
     <section className="ct-ops-summary" aria-label="Итоги журнала">
@@ -268,7 +293,7 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
             return <React.Fragment key={key}>
               <tr className={`ct-ops-row${open ? ' is-expanded' : ''}`}>
                 <td className="ct-ops-date"><time dateTime={item.date}>{dateLabel(item.date)}</time></td>
-                <td className="ct-ops-person"><strong>{item.operator}</strong><span>{item.model || 'Без анкеты'}</span></td>
+                <td className="ct-ops-person"><strong>{item.operator}</strong><span>{item.model?.trim() || (op?.type === 'refund' ? 'Анкета возврата не указана' : 'Без анкеты')}</span></td>
                 <td><span className={`ct-ops-badge ct-ops-${op?.type || 'income'}`}><Icon size={13} />{label}</span><span className="ct-ops-row-note">{income ? `Доход ${money(income.total)}` : op?.comment || (op?.platform ? PLATFORM_NAMES[op.platform] : 'Все платформы')}</span></td>
                 <td className="ct-ops-amount"><strong className={positive ? 'is-plus' : 'is-minus'}>{positive ? '+' : '−'}{money(value)}</strong>{income && <small>в зарплату</small>}</td>
                 <td><div className="ct-ops-row-actions"><button aria-label={`Подробнее: ${item.operator}, ${label}, ${dateLabel(item.date)}`} aria-expanded={open} aria-controls={open ? detailId : undefined} title="Подробнее" onClick={() => setExpanded(open ? null : key)}><ICONS.ChevronDown size={17} className={open ? 'is-open' : ''} /></button>{op && <button disabled={locked} aria-label={`Редактировать операцию ${op.id}`} title="Редактировать" onClick={() => handleStartEdit(op)}><ICONS.Edit size={15} /></button>}<button disabled={locked} className="ct-ops-delete" aria-label={`Удалить ${income ? 'доход' : 'операцию'} ${item.id}`} title="Удалить" onClick={() => op ? deleteOp(op.id) : deleteIncome(item.id)}><ICONS.Trash size={15} /></button></div></td>
@@ -295,11 +320,13 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
         <div className="ct-ops-form-grid">
           <label>Тип операции<select aria-label="Тип операции" autoFocus value={type} onChange={e => setType(e.target.value as OperationType)}>{Object.entries(OPERATION_META).map(([key, meta]) => <option key={key} value={key}>{meta.label}</option>)}</select></label>
           <label>Платформа<select aria-label="Платформа" value={platform} onChange={e => setPlatform(e.target.value as Platform | 'all')}><option value="all">Все платформы</option><option value="onlyFans">OnlyFans</option><option value="paypal">PayPal</option><option value="crypto">Crypto</option></select></label>
-          <label>Оператор<select aria-label="Оператор" required value={operator} onChange={e => setOperator(e.target.value)}><option value="">Выберите сотрудника</option>{currentOperators.map(op => <option key={op}>{op}</option>)}</select></label>
-          <label>Анкета{type === 'refund' ? ' · обязательно' : ''}<select aria-label="Анкета" required={type === 'refund'} value={targetModel} onChange={e => setTargetModel(e.target.value)}><option value="">Без анкеты</option>{currentModels.map(model => <option key={model}>{model}</option>)}</select></label>
+          <label>{refund ? 'Дата возврата' : 'Дата операции'}<input required type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} /></label>
           <label>Сумма, USD<input required type="number" step="any" min="0.000001" placeholder="0,00" value={amount} onChange={e => setAmount(e.target.value)} /></label>
-          <label>Дата операции<input required type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} /></label>
-          <label className="ct-ops-form-wide">Период<select aria-label="Период" value={targetPeriodId} onChange={e => setTargetPeriodId(e.target.value)}>{state.accountingPeriods.slice().reverse().map(p => <option key={p.id} value={p.id} disabled={p.status === 'closed'}>{p.label}{p.status === 'closed' ? ' · закрыт' : ''}</option>)}</select><small>При совпадении даты с месяцем запись относится к этому месяцу.</small></label>
+          <label>Оператор<select aria-label="Оператор" required value={operationOperators.includes(operator) ? operator : ''} onChange={e => setOperator(e.target.value)}><option value="">Выберите сотрудника</option>{operationOperators.map(op => <option key={op}>{op}</option>)}</select></label>
+          <label>Анкета{refund ? ' · обязательно' : ''}<select aria-label="Анкета" required={refund} disabled={refund && !refundPeriod} value={operationModels.includes(targetModel) ? targetModel : ''} onChange={e => setTargetModel(e.target.value)}><option value="">{refund ? (refundPeriod ? 'Выберите анкету' : 'Сначала укажите дату') : 'Без анкеты'}</option>{operationModels.map(model => <option key={model}>{model}</option>)}</select></label>
+          <label className="ct-ops-form-wide">Период{refund
+            ? <input readOnly value={refundPeriod ? `${refundPeriod.label}${refundPeriod.status === 'closed' ? ' · закрыт' : ''}` : ''} placeholder="Определяется по дате возврата" />
+            : <><select aria-label="Период" value={targetPeriodId} onChange={e => setTargetPeriodId(e.target.value)}>{state.accountingPeriods.slice().reverse().map(p => <option key={p.id} value={p.id} disabled={p.status === 'closed'}>{p.label}{p.status === 'closed' ? ' · закрыт' : ''}</option>)}</select><small>При совпадении даты с месяцем запись относится к этому месяцу.</small></>}</label>
           <label className="ct-ops-form-wide">Комментарий<textarea rows={3} value={comment} placeholder="Причина или примечание" onChange={e => setComment(e.target.value)} /></label>
         </div>
         {formError && <p className="ct-ops-error" role="alert">{formError}</p>}
@@ -309,9 +336,10 @@ const Operations: React.FC<OperationsProps> = ({ state, updateState }) => {
     {editingOp && <OperationDialog title="Редактировать операцию" close={() => setEditingOp(null)}>
       <p className="ct-ops-form-intro">{editingOp.operator} · {OPERATION_META[editingOp.type].label} · {dateLabel(editingOp.date)}</p>
       <form onSubmit={e => { e.preventDefault(); handleUpdate(); }}><div className="ct-ops-form-grid">
-        <label className="ct-ops-form-wide">Сумма, USD<input autoFocus required type="number" step="any" value={editingAmount} onChange={e => setEditingAmount(e.target.value)} /></label>
+        {editingRefund && <label className="ct-ops-form-wide">Анкета · обязательно<select autoFocus required aria-label="Анкета возврата" value={editingModel} onChange={event => setEditingModel(event.target.value)}><option value="">Выберите анкету</option>{editingModels.map(model => <option key={model}>{model}</option>)}</select></label>}
+        <label className="ct-ops-form-wide">Сумма, USD<input autoFocus={!editingRefund} required type="number" step="any" min={editingRefund ? '0.000001' : undefined} value={editingAmount} onChange={e => setEditingAmount(e.target.value)} /></label>
         <label className="ct-ops-form-wide">Комментарий<textarea rows={4} value={editingComment} onChange={e => setEditingComment(e.target.value)} /></label>
-      </div><footer><button type="button" className="ct-button" onClick={() => setEditingOp(null)}>Отмена</button><button type="submit" className="ct-button ct-button-primary" disabled={locked}>Сохранить изменения</button></footer></form>
+      </div>{formError && <p className="ct-ops-error" role="alert">{formError}</p>}<footer><button type="button" className="ct-button" onClick={() => setEditingOp(null)}>Отмена</button><button type="submit" className="ct-button ct-button-primary" disabled={locked}>Сохранить изменения</button></footer></form>
     </OperationDialog>}
   </div>;
 };

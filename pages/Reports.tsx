@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useId } from 'react';
-import { calculateOperatorEarnings, periodOperatorNames, operatorPayrollOperations } from '../financialCalculations';
+import { calculateOperatorEarnings, periodOperatorNames, operatorPayrollOperations, periodModelNames } from '../financialCalculations';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   AreaChart, 
@@ -15,6 +15,8 @@ import { ICONS, PLATFORM_NAMES, OPERATION_META } from '../constants';
 import PeriodBadge from '../components/PeriodBadge';
 import { money } from '../components/RefinedUI';
 import { OnlyFansLogo, PayPalLogo } from '../components/ServiceLogos';
+import { getKyivDateStr } from '../api/_lib/shifts';
+import { dateInPeriod } from '../monthSetup';
 import './Reports.css';
 
 // --- HELPER COMPONENTS ---
@@ -53,6 +55,7 @@ const RateField = ({ label, val, onChange, color }: { label: string, val: number
         <input 
           id={fieldId}
           type="number" 
+          step="any"
           className={`w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-lg font-mono outline-none transition-all ${colorMap[color] || ''}`} 
           value={val} 
           onChange={e => onChange(parseFloat(e.target.value) || 0)} 
@@ -84,12 +87,25 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
   const [qAmount, setQAmount] = useState('');
   const [qComment, setQComment] = useState('');
   const [qPlatform, setQPlatform] = useState<Platform | 'all'>('all');
+  const [qModel, setQModel] = useState('');
+  const [qRefundDate, setQRefundDate] = useState<string | null>(null);
+  const [qError, setQError] = useState('');
+  const requiresModel = qType === 'refund';
 
   // Edit States
   const [editingIncome, setEditingIncome] = useState<IncomeRecord | null>(null);
   const [editingOperation, setEditingOperation] = useState<OperationRecord | null>(null);
 
   const activePeriod = state.accountingPeriods.find(p => p.id === state.selectedPeriodId);
+  const refundModels = requiresModel && showQuickOp ? periodModelNames(state, state.selectedPeriodId) : [];
+  const today = requiresModel && showQuickOp ? getKyivDateStr() : '';
+  const refundDate = qRefundDate ?? (activePeriod && dateInPeriod(activePeriod, today) ? today : '');
+
+  useEffect(() => {
+    setQModel('');
+    setQRefundDate(null);
+    setQError('');
+  }, [selectedOperator, state.selectedPeriodId]);
 
   const currentOperators = useMemo(() => {
     const operators = periodOperatorNames(state, state.selectedPeriodId);
@@ -194,7 +210,7 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
 
     const fullHistory = [
       ...incomes.map(i => ({ type: 'income' as const, date: i.date, id: i.id, label: `Доход: ${i.model}`, amount: (i.nettoOF + i.nettoPP + i.nettoCrypto), raw: i })),
-      ...ops.map(o => ({ type: 'op' as const, date: o.date, id: o.id, label: OPERATION_META[o.type].label, amount: o.amount, opType: o.type, raw: o }))
+      ...ops.map(o => ({ type: 'op' as const, date: o.date, id: o.id, label: o.type === 'refund' ? `${OPERATION_META[o.type].label} · ${o.model?.trim() || 'Анкета не указана'}` : OPERATION_META[o.type].label, amount: o.amount, opType: o.type, raw: o }))
     ].sort((a, b) => b.date.localeCompare(a.date));
 
     const wallet = state.operatorWallets?.find(w => w.operator === selectedOperator);
@@ -233,16 +249,29 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
   };
 
   const addQuickOp = () => {
-    if (!qAmount || parseFloat(qAmount) <= 0) return;
+    const amount = Number(qAmount);
+    if (!selectedOperator) return;
+    if (activePeriod?.status !== 'open') { setQError('Этот расчётный период закрыт.'); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { setQError('Введите сумму больше нуля.'); return; }
+    if (requiresModel) {
+      if (!refundModels.includes(qModel)) { setQError('Выберите анкету возврата.'); return; }
+      if (!dateInPeriod(activePeriod, refundDate)) {
+        setQError(`Укажите дату возврата в выбранном периоде «${activePeriod.label}».`);
+        return;
+      }
+    }
+    setQError('');
+    const now = new Date();
     const op: OperationRecord = {
-      id: String(Date.now()), type: qType, operator: selectedOperator,
-      amount: parseFloat(qAmount), comment: qComment, date: new Date().toISOString().split('T')[0],
-      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), 
+      id: crypto.randomUUID(), type: qType, operator: selectedOperator,
+      model: requiresModel ? qModel : undefined,
+      amount, comment: qComment, date: requiresModel ? refundDate : now.toISOString().slice(0, 10),
+      createdAt: now.toISOString(), updatedAt: now.toISOString(),
       periodId: state.selectedPeriodId,
       platform: qPlatform === 'all' ? undefined : qPlatform
     };
     if (updateState(prev => ({ ...prev, operationsData: [op, ...prev.operationsData] })) === false) return;
-    setQAmount(''); setQComment(''); setShowQuickOp(false);
+    setQAmount(''); setQComment(''); setQModel(''); setQRefundDate(null); setShowQuickOp(false);
   };
 
   const updateInc = () => {
@@ -333,8 +362,10 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
 
               {selectedOperator && (
                 <button 
-                  onClick={() => setShowQuickOp(!showQuickOp)}
-                  className={`h-11 px-6 rounded-xl font-black text-[10px] uppercase tracking-widest flex items-center gap-3 transition-all active:scale-95 shadow-md cursor-pointer ${showQuickOp ? 'bg-rose-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}`}
+                  onClick={() => { setQError(''); setShowQuickOp(!showQuickOp); }}
+                  disabled={!showQuickOp && activePeriod?.status !== 'open'}
+                  title={activePeriod?.status === 'closed' ? 'Период закрыт' : undefined}
+                  className={`h-11 px-6 rounded-xl font-black text-[10px] uppercase tracking-widest flex items-center gap-3 transition-all active:scale-95 shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${showQuickOp ? 'bg-rose-500 text-white' : 'bg-indigo-600 hover:bg-indigo-500 text-white'}`}
                 >
                   {showQuickOp ? <ICONS.Plus className="rotate-45" size={16} /> : <ICONS.Plus size={16} />}
                   {showQuickOp ? 'Отмена' : 'Коррекция'}
@@ -361,12 +392,13 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
                      exit={{ height: 0, opacity: 0 }}
                      className="overflow-hidden bg-gradient-to-br from-[#192138] to-[#121627] border border-slate-700/80 rounded-[2rem] shadow-2xl"
                    >
-                      <div className="p-8 space-y-8">
+                      <form className="p-8 space-y-8" onSubmit={event => { event.preventDefault(); addQuickOp(); }}>
                          <div className="flex flex-wrap gap-2">
                             {Object.entries(OPERATION_META).map(([k,m]) => (
                                <button 
                                  key={k} 
-                                 onClick={() => setQType(k as any)}
+                                 type="button"
+                                 onClick={() => { setQType(k as OperationType); setQError(''); }}
                                  className={`px-4 py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest transition-all flex items-center gap-2 ${qType === k ? 'bg-indigo-600 border-indigo-500 text-white shadow-lg' : 'bg-slate-800/90 border-slate-700/80 text-slate-300 hover:border-slate-500 hover:text-white'}`}
                                >
                                   <m.icon size={14} />
@@ -378,22 +410,34 @@ const Reports: React.FC<ReportsProps> = ({ state, updateState, selectedOperator,
                             <RateField label="Сумма ($)" val={parseFloat(qAmount) || 0} onChange={v => setQAmount(String(v))} color="indigo" />
                             <div className="space-y-1.5">
                                <label className="text-[9px] text-slate-500 font-bold uppercase tracking-[0.2em] ml-1">Платформа</label>
-                               <select className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-4 py-[13px] text-sm font-black text-white outline-none focus:border-indigo-400 transition-all" value={qPlatform} onChange={e => setQPlatform(e.target.value as any)}>
+                               <select aria-label="Платформа" className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-4 py-[13px] text-sm font-black text-white outline-none focus:border-indigo-400 transition-all" value={qPlatform} onChange={e => setQPlatform(e.target.value as Platform | 'all')}>
                                   <option value="all">Общий баланс</option>
                                   <option value="onlyFans">OnlyFans</option>
                                   <option value="paypal">PayPal</option>
                                   <option value="crypto">Crypto</option>
                                </select>
                             </div>
-                            <div className="space-y-1.5">
+                            {requiresModel && <label className="block space-y-1.5">
+                               <span className="text-[9px] text-slate-500 font-bold uppercase tracking-[0.2em] ml-1">Анкета · обязательно</span>
+                               <select aria-label="Анкета" required className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-4 py-[13px] text-sm font-black text-white outline-none focus:border-indigo-400 transition-all" value={refundModels.includes(qModel) ? qModel : ''} onChange={event => setQModel(event.target.value)}>
+                                  <option value="">Выберите анкету</option>
+                                  {refundModels.map(model => <option key={model} value={model}>{model}</option>)}
+                               </select>
+                            </label>}
+                            {requiresModel && <label className="block space-y-1.5">
+                               <span className="text-[9px] text-slate-500 font-bold uppercase tracking-[0.2em] ml-1">Дата возврата</span>
+                               <input aria-label="Дата возврата" type="date" required className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-4 py-[13px] text-sm font-black text-white outline-none focus:border-indigo-400 transition-all" value={refundDate} onChange={event => setQRefundDate(event.target.value)} />
+                            </label>}
+                            <div className={requiresModel ? 'space-y-1.5 md:col-span-2' : 'space-y-1.5'}>
                                <label className="text-[9px] text-slate-500 font-bold uppercase tracking-[0.2em] ml-1">Комментарий</label>
                                <input type="text" className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-4 py-3.5 text-sm text-white outline-none focus:border-indigo-400 transition-all" value={qComment} onChange={e => setQComment(e.target.value)} placeholder="Причина..." />
                             </div>
                          </div>
+                         {qError && <p role="alert" className="px-1 text-sm text-rose-400">{qError}</p>}
                          <div className="flex justify-end">
-                            <button onClick={addQuickOp} className="px-8 py-3 bg-white text-black font-black rounded-xl text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95 shadow-xl">Создать корректировку</button>
+                            <button type="submit" disabled={activePeriod?.status !== 'open'} className="px-8 py-3 bg-white text-black font-black rounded-xl text-[10px] uppercase tracking-widest hover:bg-slate-200 transition-all active:scale-95 shadow-xl disabled:opacity-50">Создать корректировку</button>
                          </div>
-                      </div>
+                      </form>
                    </motion.div>
                  )}
                </AnimatePresence>
